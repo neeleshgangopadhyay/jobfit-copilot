@@ -1,0 +1,33 @@
+{
+  "count": 3,
+  "results": [
+    {
+      "id": "4501234567",
+      "title": "Machine Learning Intern",
+      "company": {"display_name": "Acme Analytics"},
+      "location": {"display_name": "New Delhi, Delhi"},
+      "description": "Work on NLP models in  Python and PyTorch.\u00a0Stipend offered.",
+      "redirect_url": "https://www.adzuna.in/land/ad/4501234567",
+      "created": "2026-12-20T09:15:00Z",
+      "salary_min": 240000,
+      "salary_max": 300000,
+      "salary_is_predicted": "1",
+      "contract_time": "full_time"
+    },
+    {
+      "id": "4501234999",
+      "title": "Data Scientist (Remote)",
+      "company": {"display_name": "Beta Labs"},
+      "location": {"display_name": "India"},
+      "description": "SQL, scikit-learn, A/B testing.",
+      "redirect_url": "https://www.adzuna.in/land/ad/4501234999",
+      "created": "2026-12-22T11:00:00Z",
+      "salary_is_predicted": "0",
+      "contract_time": "full_time"
+    },
+    {
+      "title": "Broken record with no id",
+      "redirect_url": "https://example.com"
+    }
+  ]
+}

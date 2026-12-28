@@ -1,0 +1,15 @@
+{
+  "adzuna": {
+    "enabled": true,
+    "country": "in",
+    "pages": 1,
+    "max_calls_per_month": 800
+  },
+  "greenhouse": {
+    "enabled": true,
+    "boards": [
+      {"token": "stripe", "company": "Stripe"},
+      {"token": "gitlab", "company": "GitLab"}
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "Neelesh Gangopadhyay",
+  "resume_path": "data/resume.txt",
+  "keywords": ["machine learning intern", "AI engineer intern", "data science intern"],
+  "cities": ["Delhi", "Bengaluru", "Bhopal"],
+  "remote_ok": true,
+  "job_types": ["internship"],
+  "salary_min": 15000,
+  "salary_max": 0,
+  "salary_currency": "INR",
+  "salary_period": "month",
+  "priorities": {"fit": 5, "salary": 2, "location": 2, "company": 1, "deadline": 2},
+  "blocked_companies": []
+}
