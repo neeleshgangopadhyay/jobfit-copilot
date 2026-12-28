@@ -11,11 +11,17 @@ Day 4's embedding version is compared against this one on hand-labelled pairs):
   1. BLOCK by normalised company: only jobs at the same company are compared.
      This turns an all-pairs comparison (n^2 over thousands of jobs) into many
      small ones, and a job at a different company is never the same job.
-  2. TITLE: RapidFuzz token_set_ratio >= 88 on normalised titles. token_set
-     ignores word order and extra words, so "Intern, Machine Learning" matches
-     "Machine Learning Intern (2026)".
-  3. LOCATION: compatible if either side is empty or remote, or they share a
-     city after alias mapping (Bangalore -> bengaluru), or score >= 80.
+  2. TITLE: two RapidFuzz scores on normalised titles, BOTH >= 88:
+     - token_set_ratio ignores word order and shared extra words;
+     - token_sort_ratio ignores word order but PENALISES extra words.
+     token_set alone scores 100 whenever one title's words are a subset of the
+     other's ("Software Engineer" vs "Software Engineer, Infrastructure"), which
+     on the first real run (2,411 jobs) wrongly grouped 964 of them. Requiring
+     token_sort too keeps "Intern, Machine Learning" = "Machine Learning Intern
+     (2026)" (same words, year removed) but rejects added words like "Senior".
+  3. LOCATION: compatible if either side is empty or remote, or the city (the
+     part before the first comma, after aliases such as Bangalore -> bengaluru)
+     appears in the other location, or the two city names score >= 90.
   4. Matches are joined with union-find, so A~B and B~C put A, B, C in one
      group even if A and C alone score just under the threshold.
   5. A job with no city (remote or blank location) matches every city, so it
@@ -35,7 +41,8 @@ from typing import Any
 from rapidfuzz import fuzz
 
 TITLE_THRESHOLD = 88
-LOCATION_THRESHOLD = 80
+TITLE_SORT_THRESHOLD = 88
+LOCATION_THRESHOLD = 90
 
 _COMPANY_SUFFIXES = re.compile(
     r"\b(private|pvt|limited|ltd|inc|llc|llp|corp|corporation|co|company|"
@@ -67,26 +74,37 @@ def norm_location(loc: str) -> str:
     return re.sub(r"[^a-z]+", " ", l).strip()
 
 
+def _segments(loc: str) -> list[str]:
+    """'Bangalore, Karnataka, India' -> ['bengaluru', 'karnataka', 'india']."""
+    return [x for x in (norm_location(part) for part in (loc or "").split(",")) if x]
+
+
 def is_wildcard(job: dict[str, Any]) -> bool:
-    """No usable city: remote, or blank location."""
-    loc = norm_location(job.get("location", ""))
-    return bool(job.get("is_remote")) or not loc or loc in ("remote", "india", "anywhere")
+    """No usable city: remote, blank, or only a country / 'anywhere'."""
+    segs = _segments(job.get("location", ""))
+    return (bool(job.get("is_remote")) or not segs
+            or all(s in ("remote", "india", "anywhere", "worldwide") for s in segs))
 
 
 def same_location(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Same city? The city is the part before the first comma. Whole city names
+    are compared, never single words: "San Francisco" is not "San Jose", and
+    "New York" is not "Newark"."""
     if is_wildcard(a) or is_wildcard(b):
         return True
-    la, lb = norm_location(a.get("location", "")), norm_location(b.get("location", ""))
-    first_a, first_b = la.split()[0], lb.split()[0]  # the city usually comes first
-    if first_a == first_b or first_a in lb or first_b in la:
+    sa, sb = _segments(a.get("location", "")), _segments(b.get("location", ""))
+    if sa[0] in sb or sb[0] in sa:
         return True
-    return fuzz.token_set_ratio(la, lb) >= LOCATION_THRESHOLD
+    return fuzz.ratio(sa[0], sb[0]) >= LOCATION_THRESHOLD   # small spelling differences
 
 
 def is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
     if norm_company(a.get("company", "")) != norm_company(b.get("company", "")):
         return False
-    if fuzz.token_set_ratio(norm_title(a["title"]), norm_title(b["title"])) < TITLE_THRESHOLD:
+    ta, tb = norm_title(a["title"]), norm_title(b["title"])
+    if fuzz.token_set_ratio(ta, tb) < TITLE_THRESHOLD:
+        return False
+    if fuzz.token_sort_ratio(ta, tb) < TITLE_SORT_THRESHOLD:
         return False
     return same_location(a, b)
 

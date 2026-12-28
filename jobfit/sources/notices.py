@@ -37,7 +37,9 @@ DEFAULT_KEYWORDS = (
 # Link texts that say nothing about the notice itself.
 _GENERIC = {"view", "open", "download", "click here", "here", "pdf", "advertisement",
             "advertisement and application form", "application form", "details",
-            "more", "read more", "link", "english", "hindi", "advertisement in hindi"}
+            "more", "read more", "link", "english", "hindi", "advertisement in hindi",
+            "view more", "view details", "know more", "see more", "more details",
+            "apply", "apply now", "apply online", "apply here", "corrigendum"}
 # Links that are never notices: site navigation, social media, mail.
 _SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "#")
 

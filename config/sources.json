@@ -27,7 +27,7 @@
   },
   "jobspy": {
     "enabled": true,
-    "sites": ["indeed", "naukri", "glassdoor", "google", "linkedin"],
+    "sites": ["indeed", "naukri", "glassdoor", "linkedin"],
     "linkedin_opt_in": false,
     "results_wanted": 20,
     "hours_old": 168

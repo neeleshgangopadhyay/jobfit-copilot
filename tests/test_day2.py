@@ -191,3 +191,26 @@ def test_example_config_is_valid_json_and_linkedin_off():
     cfg = json.loads((Path(__file__).parents[1] / "config" / "sources.example.json").read_text())
     assert cfg["adzuna"]["enabled"] is False
     assert cfg["jobspy"]["linkedin_opt_in"] is False
+
+
+
+def test_dedup_rejects_titles_that_only_add_words():
+    # first live run: token_set_ratio scored these 100 and merged them
+    jobs = [
+        _job(1, "Software Engineer", "Stripe", "Bengaluru"),
+        _job(2, "Software Engineer, Infrastructure", "Stripe", "Bengaluru"),
+        _job(3, "Senior Software Engineer", "Stripe", "Bengaluru"),
+        _job(4, "Account Executive", "Stripe", "New York"),
+        _job(5, "Account Executive", "Stripe", "Newark"),   # "new" is not inside "newark"
+        _job(6, "Account Executive", "Stripe", "San Francisco, CA"),
+        _job(7, "Account Executive", "Stripe", "San Jose, CA"),   # same first word, other city
+    ]
+    g = group_duplicates(jobs)
+    assert len(set(g.values())) == 7
+
+
+def test_view_more_links_take_the_heading_as_title():
+    html = """<div><h3>ADE Bengaluru invites applications for JRF in Machine Learning</h3>
+    <a href="/drdo/en/vacancy/ade-jrf">View More</a></div>"""
+    found = notices.parse_page(html, "https://www.drdo.gov.in/drdo/en/offerings/vacancies", "DRDO")
+    assert found[0]["title"].startswith("ADE Bengaluru invites")
