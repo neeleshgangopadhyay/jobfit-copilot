@@ -78,7 +78,7 @@ def test_workday_fetch_keeps_only_india(monkeypatch):
 
     monkeypatch.setattr(workday, "post_json", fake_post)
     monkeypatch.setattr(workday, "get_json", fake_get)
-    jobs = workday.fetch([NVIDIA], search_texts=("intern",))
+    jobs = workday.fetch([NVIDIA], search_texts=("intern",), delay=0)
     assert posted[0] == {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": "intern"}
     assert len(jobs) == 1
     j = jobs[0]

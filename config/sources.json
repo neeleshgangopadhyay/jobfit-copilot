@@ -25,19 +25,20 @@
       {"board": "ramp", "company": "Ramp"}
     ]
   },
-  "unstop": {"enabled": true, "kinds": ["internships", "jobs"], "pages": 2, "per_page": 20, "keywords": []},
+  "unstop": {"enabled": false, "kinds": ["internships", "jobs"], "pages": 2, "per_page": 20, "keywords": []},
   "workday": {
     "enabled": true,
     "search_texts": ["intern"],
     "pages": 3,
     "max_details": 40,
+    "delay_seconds": 1.5,
     "boards": [
       {"tenant": "nvidia", "wd": "wd5", "site": "NVIDIAExternalCareerSite", "company": "NVIDIA"},
       {"tenant": "adobe", "wd": "wd5", "site": "external_experienced", "company": "Adobe"},
       {"tenant": "salesforce", "wd": "wd12", "site": "External_Career_Site", "company": "Salesforce"}
     ]
   },
-  "google_jobs": {"enabled": true, "every_n_days": 2, "per_city": false, "max_calls_per_month": 240},
+  "google_jobs": {"enabled": false, "every_n_days": 2, "per_city": false, "max_calls_per_month": 240},
   "jobspy": {
     "enabled": true,
     "sites": ["indeed", "naukri", "glassdoor", "linkedin"],
@@ -48,6 +49,7 @@
   "notices": {
     "enabled": true,
     "download_pdfs": true,
+    "max_pdfs_per_page": 10,
     "keywords": [],
     "pages": [
       {"name": "DRDO vacancies", "url": "https://www.drdo.gov.in/drdo/en/offerings/vacancies"},

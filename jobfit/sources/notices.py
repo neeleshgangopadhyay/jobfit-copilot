@@ -22,6 +22,16 @@ text just before it, OR a link whose own text names an opening (internship,
 JRF, apprentice, ...). On DRDO's real page this keeps the 12 vacancies and
 drops menu links such as "View Archive", "Know More About Vacancies" and
 "Schemes and Services", which merely contain the word "vacancies".
+
+Fixes from the first run over 13 official pages (2026-12-29):
+  - links with spaces (IIT Delhi: "uploads/Advt. No. E-II.05.2025.pdf") are
+    percent-encoded, otherwise Python refuses them ("InvalidURL");
+  - dates written with month names ("Dec 20, 2022", "23 March 2026") count,
+    as on ISRO's opportunities table;
+  - notices that are not openings (results, shortlists, admit cards,
+    syllabi, ...) are skipped by title: IIT Delhi lists 200 of those;
+  - a generic link ("Advertisement") whose only description is the
+    "Advt. No. ... for engaging 01 Consultant ..." line uses that line.
 """
 from __future__ import annotations
 
@@ -30,7 +40,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunsplit
 
 from ..core.normalise import clean_whitespace
 from .http import fetch_bytes, get_text
@@ -46,13 +56,56 @@ _GENERIC = {"view", "open", "download", "click here", "here", "pdf", "advertisem
             "advertisement and application form", "application form", "details",
             "more", "read more", "link", "english", "hindi", "advertisement in hindi",
             "view more", "view details", "know more", "see more", "more details",
-            "apply", "apply now", "apply online", "apply here", "corrigendum"}
+            "apply", "apply now", "apply online", "apply here", "corrigendum",
+            "to apply online", "click here to apply", "detailed advertisement",
+            "to access the online application.", "advertisement (english)", "notice"}
+# Titles that are about a selection already under way, not an opening to apply to.
+_NOT_OPENING = re.compile(
+    r"\b(results?|short-?list(ed|ing)?|not[- ]shortlisted|admit card|response sheets?|answer key|"
+    r"syllabus|scheme of examination|exam(ination)? pattern|selection panel|cancell?ation|"
+    r"not paid fee|travell?ing allowance|ta reimbursement|schedule of (tier|presentation|interview)|"
+    r"provisionally)\b", re.I)
 # Words that name a real opening. "vacancy"/"advertisement" are left out on
 # purpose: menu links such as "Know More About Vacancies" contain them.
 _STRONG = ("intern", "apprentice", "trainee", "fellow", "jrf", "srf", "research associate",
            "project associate", "recruitment", "walk-in", "walk in", "engagement",
            "scientist", "young professional")
 _DATE = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b")
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_DATE_DMY_WORD = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+{_MON},?\s+(\d{{4}})\b", re.I)
+_DATE_MDY_WORD = re.compile(rf"\b{_MON}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I)
+
+
+def find_date(text: str) -> str | None:
+    """First date in `text` as ISO: 31/12/2026, 31.12.2026, 31 Dec 2026, Dec 31, 2026."""
+    found = []
+    for rx, order in ((_DATE, "dmy"), (_DATE_DMY_WORD, "dWy"), (_DATE_MDY_WORD, "Wdy")):
+        m = rx.search(text or "")
+        if not m:
+            continue
+        g = m.groups()
+        if order == "dmy":
+            d, mo, y = int(g[0]), int(g[1]), int(g[2])
+        elif order == "dWy":
+            d, mo, y = int(g[0]), _MONTHS[g[1][:3].lower()], int(g[2])
+        else:
+            mo, d, y = _MONTHS[g[0][:3].lower()], int(g[1]), int(g[2])
+        iso = _iso(str(d), str(mo), str(y))
+        if iso:
+            found.append((m.start(), iso))
+    return min(found)[1] if found else None
+
+
+def safe_url(url: str) -> str:
+    """Percent-encode spaces and other unsafe characters, keep what is already encoded."""
+    parts = urlsplit(url)
+    path = quote(parts.path, safe="/%:@!$&'()*+,;=-._~")
+    query = quote(parts.query, safe="=&%/:?+,;@!$'()*-._~")
+    return urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
+
+
 # Links that are never notices: site navigation, social media, mail.
 _SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "#")
 
@@ -126,10 +179,14 @@ def _title_for(link: dict[str, str]) -> str:
     # Generic link text ("View"): the notice's name is the first real line of
     # text since the previous link, usually the heading above the table. Lines
     # holding a date, an advt number, a file size or a serial number are skipped.
-    for line in link["before"].splitlines():
-        line = line.strip()
+    lines = [l.strip() for l in link["before"].splitlines()]
+    for line in lines:
         if (len(line) >= 15 and line.lower() not in _GENERIC and not _META.match(line)
                 and not re.fullmatch(r"[\d\s./()KMB-]+", line)):
+            return line
+    # Only an "Advt. No. ... for engaging 01 Consultant ..." line: long enough to be a description.
+    for line in lines:
+        if len(line) >= 40 and _META.match(line):
             return line
     return text or link["href"]
 
@@ -147,16 +204,18 @@ def parse_page(
         href = (link["href"] or "").strip()
         if not href or href.lower().startswith(_SKIP_SCHEMES):
             continue
-        url = urljoin(page_url, href)
+        url = safe_url(urljoin(page_url, href))
         if url in seen or url.rstrip("/") == page_url.rstrip("/"):
             continue
         is_pdf = urlparse(url).path.lower().endswith(".pdf")
         title = _title_for(link)
+        if _NOT_OPENING.search(title):
+            continue   # a result / shortlist / admit card, not something to apply to
         haystack = f"{title} {link['before']} {url}".lower()
         if not any(k in haystack for k in keywords):
             continue
         own_text = clean_whitespace(link["text"]).lower()
-        evidence = (is_pdf or _DATE.search(link["before"])
+        evidence = (is_pdf or find_date(link["before"])
                     or any(k in own_text for k in _STRONG))
         if not evidence:
             continue   # menu / navigation link that only mentions vacancies
@@ -200,8 +259,7 @@ def notice_fields(context: str) -> dict[str, str | None]:
             # an empty field is followed straight by the next label
             out[field] = first if first and not re.match(r"published|start|end", first, re.I) else None
         else:
-            d = _DATE.search(value)
-            out[field] = _iso(*d.groups()) if d else None
+            out[field] = find_date(value)
     return out
 
 

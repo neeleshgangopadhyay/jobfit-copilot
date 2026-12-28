@@ -4,6 +4,7 @@ pytest>=7
 python-jobspy>=1.5      # portals: Indeed, Naukri, Glassdoor, Google Jobs, LinkedIn (opt-in)
 rapidfuzz>=3            # dedup v1: fuzzy title/location matching
 pypdf>=4                # text of notice PDFs (and PDF resumes)
+truststore>=0.9         # use the Windows certificate store (fixes BEL's SSL error; verification stays on)
 
 # Later days (added when we reach them): scikit-learn, xgboost, shap,
 # sentence-transformers, torch, mlflow, streamlit, fastapi

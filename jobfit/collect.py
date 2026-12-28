@@ -84,6 +84,7 @@ def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable
         plans.append(("workday", lambda: workday.fetch(
             w["boards"], search_texts=tuple(w.get("search_texts", ["intern"])),
             pages=int(w.get("pages", 3)), max_details=int(w.get("max_details", 40)),
+            delay=float(w.get("delay_seconds", 1.5)),
             cache_dir=config.CACHE_DIR / "workday", progress=progress)))
 
     g = sources.get("google_jobs", {})
@@ -175,12 +176,17 @@ def run(dry_run: bool = False) -> int:
                     if not dry_run:
                         db.prune_notices(page["url"], {n["id"] for n in found})
                     if notice_cfg.get("download_pdfs", True):
-                        for n in new:
-                            if n["is_pdf"]:
-                                try:
-                                    db.set_notice_pdf_text(n["id"], notices.pdf_text(n["url"]))
-                                except Exception as exc:   # one bad PDF must not stop the rest
-                                    say(f"         could not read PDF: {type(exc).__name__}")
+                        # Newest first, capped: a page listing 200 old PDFs must not
+                        # trigger 200 downloads on its first run.
+                        cap = int(notice_cfg.get("max_pdfs_per_page", 10))
+                        bad = 0
+                        for n in [n for n in new if n["is_pdf"]][:cap]:
+                            try:
+                                db.set_notice_pdf_text(n["id"], notices.pdf_text(n["url"]))
+                            except Exception:          # one bad PDF must not stop the rest
+                                bad += 1
+                        if bad:
+                            say(f"         {bad} PDF(s) could not be read (kept as links)")
                     db.finish_run(run_id, fetched=len(found), inserted=len(new))
                     say(f"[ok]   {name:<16} links {len(found):>4}  new {len(new):>4}")
                     for n in new[:10]:

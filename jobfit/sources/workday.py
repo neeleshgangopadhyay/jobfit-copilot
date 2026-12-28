@@ -20,16 +20,22 @@ These companies list thousands of jobs worldwide, so this adapter:
      (multi-location: may include India),
   3. fetches details only for those (capped per company), and keeps a posting
      only if India appears in its full location list.
+
+Politeness (after NVIDIA answered HTTP 429 on the first real run): a pause of
+`delay` seconds before every request, and each company is fetched on its own,
+so one company rate-limiting us does not stop the others. The run fails only
+if every company failed.
 """
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from ..core.normalise import clean_whitespace, guess_job_type, html_to_text, looks_remote
 from ..core.schema import Job
-from .http import get_json, post_json
+from .http import FetchError, get_json, post_json
 
 INDIA = re.compile(r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|gurugram|gurgaon|"
                    r"noida|chennai|kolkata|ahmedabad|kochi|thiruvananthapuram|jaipur|indore|bhopal)\b",
@@ -90,31 +96,48 @@ def parse_detail(payload: dict[str, Any], board: dict[str, str], posting: dict[s
     )
 
 
+def _fetch_board(b, search_texts, limit, pages, max_details, cache_dir, delay):
+    seen: dict[str, dict[str, Any]] = {}
+    for text in search_texts:
+        for page in range(pages):
+            body = {"appliedFacets": {}, "limit": limit, "offset": page * limit, "searchText": text}
+            time.sleep(delay)
+            data, _ = post_json(list_url(b), body, cache_dir=cache_dir)
+            for p in candidates(data):
+                seen.setdefault(p["externalPath"], p)
+            if (page + 1) * limit >= int((data or {}).get("total") or 0):
+                break
+    jobs: list[Job] = []
+    for path, posting in list(seen.items())[:max_details]:
+        time.sleep(delay)
+        detail, _ = get_json(detail_url(b, path), cache_dir=cache_dir)
+        job = parse_detail(detail, b, posting)
+        if job:
+            jobs.append(job)
+    return jobs, len(seen)
+
+
 def fetch(
     boards: list[dict[str, str]], search_texts: tuple[str, ...] = ("intern",),
-    limit: int = 20, pages: int = 3, max_details: int = 40,
+    limit: int = 20, pages: int = 3, max_details: int = 40, delay: float = 1.5,
     cache_dir: Optional[Path] = None, progress: Optional[Callable[[str], None]] = None,
 ) -> list[Job]:
     """boards: [{"tenant": "nvidia", "wd": "wd5", "site": "NVIDIAExternalCareerSite",
                  "company": "NVIDIA"}, ...]"""
     jobs: list[Job] = []
+    errors: list[str] = []
     for b in boards:
-        seen: dict[str, dict[str, Any]] = {}
-        for text in search_texts:
-            for page in range(pages):
-                body = {"appliedFacets": {}, "limit": limit, "offset": page * limit, "searchText": text}
-                data, _ = post_json(list_url(b), body, cache_dir=cache_dir)
-                for p in candidates(data):
-                    seen.setdefault(p["externalPath"], p)
-                if (page + 1) * limit >= int((data or {}).get("total") or 0):
-                    break
-        kept = 0
-        for path, posting in list(seen.items())[:max_details]:
-            detail, _ = get_json(detail_url(b, path), cache_dir=cache_dir)
-            job = parse_detail(detail, b, posting)
-            if job:
-                jobs.append(job)
-                kept += 1
+        try:
+            found, n_candidates = _fetch_board(b, search_texts, limit, pages, max_details,
+                                               cache_dir, delay)
+        except FetchError as exc:
+            errors.append(f"{b['tenant']}: {exc}")
+            if progress:
+                progress(f"workday:{b['tenant']} failed: {str(exc)[:90]}")
+            continue
+        jobs.extend(found)
         if progress:
-            progress(f"workday:{b['tenant']} {len(seen)} candidates, {kept} in India")
+            progress(f"workday:{b['tenant']} {n_candidates} candidates, {len(found)} in India")
+    if errors and len(errors) == len(boards):
+        raise FetchError("every Workday company failed; first: " + errors[0][:200])
     return jobs

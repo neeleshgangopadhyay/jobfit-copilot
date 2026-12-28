@@ -9,6 +9,14 @@ logged whole. `redact()` strips them from every error message.
 
 Day 3 adds `post_json` for Workday career sites, whose public search endpoint
 takes a small JSON body (POST) instead of query-string parameters.
+
+Certificates: some official sites (BEL) send an incomplete certificate chain.
+Browsers fetch the missing piece; Python's own check does not, and fails with
+CERTIFICATE_VERIFY_FAILED. `truststore` makes Python use the operating
+system's verifier (Windows does fetch missing pieces). Verification stays ON;
+it is never switched off. Without truststore installed, Python's default is used.
+
+Rate limits: on HTTP 429 the server's Retry-After wait is honoured (max 60 s).
 """
 from __future__ import annotations
 
@@ -20,6 +28,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
+
+try:  # use the OS certificate store when available (see module docstring)
+    import truststore
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
 
 USER_AGENT = "Mozilla/5.0 (compatible; JobFitCopilot/0.3; personal job search)"
 _SECRET_PARAMS = re.compile(r"(app_key|app_id|api_key|key|token)=[^&]+", re.IGNORECASE)
@@ -49,6 +63,15 @@ def _fresh(path: Optional[Path], ttl_hours: float) -> bool:
     return bool(path and path.exists() and (time.time() - path.stat().st_mtime) < ttl_hours * 3600)
 
 
+def _retry_after(exc: urllib.error.HTTPError) -> Optional[float]:
+    """Seconds the server asked us to wait (Retry-After header), capped at 60."""
+    value = (exc.headers or {}).get("Retry-After") if exc.headers is not None else None
+    try:
+        return min(float(value), 60.0) if value is not None else None
+    except (TypeError, ValueError):
+        return None   # an HTTP-date value: fall back to our own backoff
+
+
 def fetch_bytes(
     url: str, accept: str = "*/*", timeout: float = 30.0, retries: int = 2,
     max_bytes: int = 25_000_000, data: Optional[bytes] = None,
@@ -68,6 +91,7 @@ def fetch_bytes(
                                      method="POST" if data is not None else "GET")
     last_error: Optional[FetchError] = None
     for attempt in range(retries + 1):
+        wait = 2 ** attempt * 2  # 2 s, then 4 s
         try:
             with urllib.request.urlopen(request, timeout=timeout) as resp:
                 body = resp.read(max_bytes + 1)
@@ -78,10 +102,12 @@ def fetch_bytes(
             last_error = FetchError(f"HTTP {exc.code} from {redact(url)}", status=exc.code)
             if exc.code != 429 and exc.code < 500:
                 break
+            if exc.code == 429:
+                wait = _retry_after(exc) or wait * 5   # rate limited: back off harder (10 s, 20 s)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = FetchError(f"{type(exc).__name__} for {redact(url)}: {exc}")
         if attempt < retries:
-            time.sleep(2 ** attempt * 2)  # 2 s, then 4 s
+            time.sleep(wait)
     assert last_error is not None
     raise last_error
 

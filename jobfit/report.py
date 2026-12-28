@@ -3,7 +3,8 @@
 Prints
   1. jobs per source, and the last run of each source (the "source health" view)
   2. Indeed vs Glassdoor overlap: are the two portals returning the same postings?
-  3. every stored notice: title, advertisement no., closing date, days left
+  3. notices: count per page, then open ones by deadline, then the newest
+     undated ones (capped, so a page with 200 links does not flood the screen)
   4. dedup re-run with the current rules, and the 8 largest duplicate groups
      (so a bad grouping rule is visible at once, as on the first Day 2 run)
 
@@ -44,17 +45,28 @@ def main() -> None:
     for r in c.execute("SELECT url FROM jobs WHERE source = 'jobspy:glassdoor' LIMIT 3"):
         print(f"   sample glassdoor url: {r['url'][:110]}")
 
-    print("\n== 3. Notices (soonest deadline first)")
-    rows = []
-    for n in db.list_notices():
+    print("\n== 3. Notices")
+    all_n = db.list_notices(limit=5000)
+    per_page: dict[str, int] = defaultdict(int)
+    for n in all_n:
+        per_page[n["page_name"]] += 1
+    for name, count in sorted(per_page.items(), key=lambda kv: -kv[1]):
+        print(f"   {name:<30} {count:>4}")
+    today = date.today()
+    dated, undated = [], []
+    for n in all_n:
         f = notice_fields(n["context"])
-        rows.append((f["end_date"] or "9999-12-31", n, f))
-    for end, n, f in sorted(rows, key=lambda r: r[0]):
-        left = (date.fromisoformat(end) - date.today()).days if f["end_date"] else None
-        when = f"closes {end} ({left} days left)" if left is not None and left >= 0 else (
-            f"CLOSED {end}" if left is not None else "no closing date found")
-        print(f"   - {n['title'][:95]}")
-        print(f"     {when}   advt: {f['advt_no'] or '-'}")
+        (dated if f["end_date"] else undated).append((n, f))
+    open_ = sorted([x for x in dated if date.fromisoformat(x[1]["end_date"]) >= today],
+                   key=lambda x: x[1]["end_date"])
+    print(f"\n   OPEN (closing date ahead): {len(open_)}")
+    for n, f in open_:
+        left = (date.fromisoformat(f["end_date"]) - today).days
+        print(f"   - [{n['page_name'][:14]}] {n['title'][:85]}")
+        print(f"     closes {f['end_date']} ({left} days left)   advt: {f['advt_no'] or '-'}")
+    print(f"\n   NO DATE FOUND: {len(undated)} (newest 15 shown; open the PDF to check)")
+    for n, f in sorted(undated, key=lambda x: x[0]["first_seen"], reverse=True)[:15]:
+        print(f"   - [{n['page_name'][:14]}] {n['title'][:85]}")
         print(f"     {n['url'][:110]}")
 
     print("\n== 4. Dedup with current rules")
