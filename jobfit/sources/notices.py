@@ -57,6 +57,22 @@ _DATE = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b")
 _SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "#")
 
 
+_INDIAN_2LEVEL = (".gov.in", ".nic.in", ".ac.in", ".res.in", ".co.in", ".org.in", ".edu.in", ".ernet.in")
+
+
+def site_of(host: str) -> str:
+    """'careers.cdac.in' -> 'cdac.in'; 'recruit.barc.gov.in' -> 'barc.gov.in'.
+    Official sites put vacancies on sub-sites (C-DAC on careers.cdac.in, BARC
+    on recruit.barc.gov.in), so links to the same organisation's sub-sites count
+    as the page's own; links to other organisations still do not."""
+    host = (host or "").lower().split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    parts = host.split(".")
+    keep = 3 if any(host.endswith(sfx) for sfx in _INDIAN_2LEVEL) else 2
+    return ".".join(parts[-keep:])
+
+
 class _LinkCollector(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -145,7 +161,7 @@ def parse_page(
         if not evidence:
             continue   # menu / navigation link that only mentions vacancies
         # A non-PDF link on another site is usually a logo or partner link.
-        if not is_pdf and urlparse(url).netloc not in ("", page_host):
+        if not is_pdf and urlparse(url).netloc and site_of(urlparse(url).netloc) != site_of(page_host):
             continue
         seen.add(url)
         notices.append({

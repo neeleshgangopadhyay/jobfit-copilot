@@ -8,6 +8,10 @@ Steps:
 One source failing never stops the others: a blocked portal costs you that
 portal, not the whole morning. Ctrl+C is recorded as "interrupted" for the
 source it stopped, so the source-health panel never shows a run left hanging.
+
+A source may set "every_n_days" in config/sources.json (used for Google Jobs,
+whose free plan allows 250 searches a month): it is skipped if it last ran
+successfully fewer than that many days ago.
 """
 from __future__ import annotations
 
@@ -21,12 +25,28 @@ from . import config
 from .core.db import Database
 from .core.profile import load_profile
 from .core.schema import Job
-from .sources import adzuna, ashby, greenhouse, jobspy_adapter, lever, notices
+from .sources import (adzuna, ashby, greenhouse, jobspy_adapter, lever, notices,
+                      serpapi_google, unstop, workday)
 from .sources.http import FetchError
+
+QUOTA_ERRORS = (adzuna.QuotaExceeded, serpapi_google.QuotaExceeded)
 
 
 def say(msg: str) -> None:
     print(msg, flush=True)   # flush so progress appears while a download runs
+
+
+def ran_recently(db: Database, source: str, days: int) -> bool:
+    """True if `source` finished without error less than `days` days ago."""
+    row = db.conn.execute(
+        "SELECT MAX(finished_at) FROM source_runs WHERE source = ? AND error IS NULL "
+        "AND finished_at IS NOT NULL", (source,)).fetchone()
+    if not row or not row[0]:
+        return False
+    last = datetime.fromisoformat(row[0])
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - last < timedelta(days=days)
 
 
 def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable[[], list[Job]]]]:
@@ -51,11 +71,42 @@ def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable
             plans.append((name, lambda m=module, b=s[key], n=name: m.fetch(
                 b, cache_dir=config.CACHE_DIR / n, progress=progress)))
 
+    u = sources.get("unstop", {})
+    if u.get("enabled"):
+        plans.append(("unstop", lambda: unstop.fetch(
+            u.get("keywords") or profile.keywords,
+            kinds=tuple(u.get("kinds", ["internships", "jobs"])),
+            pages=int(u.get("pages", 2)), per_page=int(u.get("per_page", 20)),
+            cache_dir=config.CACHE_DIR / "unstop", progress=progress)))
+
+    w = sources.get("workday", {})
+    if w.get("enabled") and w.get("boards"):
+        plans.append(("workday", lambda: workday.fetch(
+            w["boards"], search_texts=tuple(w.get("search_texts", ["intern"])),
+            pages=int(w.get("pages", 3)), max_details=int(w.get("max_details", 40)),
+            cache_dir=config.CACHE_DIR / "workday", progress=progress)))
+
+    g = sources.get("google_jobs", {})
+    if g.get("enabled"):
+        n = int(g.get("every_n_days", 2))
+        if ran_recently(db, "google_jobs", n):
+            say(f"[skip] google_jobs      ran less than {n} days ago (saves the monthly budget)")
+        else:
+            plans.append(("google_jobs", lambda: serpapi_google.fetch(
+                db, api_key=os.environ.get("SERPAPI_API_KEY", ""),
+                keywords=profile.keywords, cities=profile.cities,
+                per_city=bool(g.get("per_city", False)),
+                max_calls_per_month=int(g.get("max_calls_per_month", 240)),
+                cache_dir=config.CACHE_DIR / "google_jobs", progress=progress)))
+
     js = sources.get("jobspy", {})
     if js.get("enabled"):
         for site in js.get("sites", []):
             if site == "linkedin" and not js.get("linkedin_opt_in", False):
                 say("[skip] jobspy:linkedin  off (set linkedin_opt_in to true to accept the risk)")
+                continue
+            if site == "google":
+                say("[skip] jobspy:google    replaced by the google_jobs (SerpApi) source")
                 continue
 
             def run_site(site=site):
@@ -101,7 +152,7 @@ def run(dry_run: bool = False) -> int:
                 inserted, updated = (0, 0) if dry_run else db.upsert_jobs(jobs)
                 db.finish_run(run_id, fetched=len(jobs), inserted=inserted, updated=updated)
                 say(f"[ok]   {name:<16} fetched {len(jobs):>4}  new {inserted:>4}  updated {updated:>4}")
-            except (FetchError, adzuna.QuotaExceeded) as exc:
+            except (FetchError, *QUOTA_ERRORS) as exc:
                 db.finish_run(run_id, error=str(exc))          # already redacted
                 say(f"[fail] {name:<16} {exc}")
                 failures += 1

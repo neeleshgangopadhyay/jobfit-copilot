@@ -1,0 +1,12 @@
+{"search_metadata": {"status": "Success"}, "jobs_results": [
+  {"title": "Machine Learning Intern", "company_name": "Initech", "location": "Bengaluru, Karnataka",
+   "via": "Naukri", "description": "Work on NLP models.", "job_id": "eyJqb2JfdGl0bGUiOiJNTCJ9",
+   "detected_extensions": {"posted_at": "3 days ago", "schedule_type": "Internship"},
+   "apply_options": [{"title": "Naukri", "link": "https://www.naukri.com/job-listings-ml-intern-123"},
+                     {"title": "LinkedIn", "link": "https://in.linkedin.com/jobs/view/1"}]},
+  {"title": "Data Scientist", "company_name": "Globex", "location": "Anywhere", "via": "Company site",
+   "description": "Remote role.", "job_id": "eyJqb2JfdGl0bGUiOiJEUyJ9",
+   "detected_extensions": {"work_from_home": true, "schedule_type": "Full-time"},
+   "share_link": "https://www.google.com/search?ibp=htl;jobs&q=ds"},
+  {"title": "No id here", "company_name": "X"}
+]}

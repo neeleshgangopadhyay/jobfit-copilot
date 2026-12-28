@@ -6,6 +6,9 @@ nothing, and a site should not see the same request twice in a day.
 
 Secrets: API keys can travel in query strings, so URLs are never printed or
 logged whole. `redact()` strips them from every error message.
+
+Day 3 adds `post_json` for Workday career sites, whose public search endpoint
+takes a small JSON body (POST) instead of query-string parameters.
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
-USER_AGENT = "Mozilla/5.0 (compatible; JobFitCopilot/0.2; personal job search)"
+USER_AGENT = "Mozilla/5.0 (compatible; JobFitCopilot/0.3; personal job search)"
 _SECRET_PARAMS = re.compile(r"(app_key|app_id|api_key|key|token)=[^&]+", re.IGNORECASE)
 
 
@@ -34,12 +37,12 @@ class FetchError(RuntimeError):
         self.status = status
 
 
-def _cache_path(cache_dir: Optional[Path], url: str, suffix: str) -> Optional[Path]:
+def _cache_path(cache_dir: Optional[Path], key: str, suffix: str) -> Optional[Path]:
     if cache_dir is None:
         return None
     cache_dir.mkdir(parents=True, exist_ok=True)
-    # Keyed by a hash of the full URL; the file never contains the URL itself.
-    return cache_dir / (hashlib.sha256(url.encode()).hexdigest()[:24] + suffix)
+    # Keyed by a hash of the full request; the file never contains the URL itself.
+    return cache_dir / (hashlib.sha256(key.encode()).hexdigest()[:24] + suffix)
 
 
 def _fresh(path: Optional[Path], ttl_hours: float) -> bool:
@@ -48,16 +51,21 @@ def _fresh(path: Optional[Path], ttl_hours: float) -> bool:
 
 def fetch_bytes(
     url: str, accept: str = "*/*", timeout: float = 30.0, retries: int = 2,
-    max_bytes: int = 25_000_000,
+    max_bytes: int = 25_000_000, data: Optional[bytes] = None,
+    content_type: Optional[str] = None,
 ) -> bytes:
-    """GET a URL and return the body.
+    """GET (or POST, when `data` is given) a URL and return the body.
 
     Retries only errors that might pass (429, 5xx, network). A 4xx such as 401
     (bad key) or 404 (wrong board name) is not retried: asking again cannot fix
     it, and hammering a site is how you get blocked. `max_bytes` stops a huge or
     endless download from filling the disk.
     """
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    headers = {"User-Agent": USER_AGENT, "Accept": accept}
+    if content_type:
+        headers["Content-Type"] = content_type
+    request = urllib.request.Request(url, data=data, headers=headers,
+                                     method="POST" if data is not None else "GET")
     last_error: Optional[FetchError] = None
     for attempt in range(retries + 1):
         try:
@@ -78,6 +86,13 @@ def fetch_bytes(
     raise last_error
 
 
+def _decode_json(body: bytes, url: str) -> Any:
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(f"Not valid JSON from {redact(url)}: {exc}") from None
+
+
 def get_json(
     url: str,
     cache_dir: Optional[Path] = None,
@@ -89,11 +104,29 @@ def get_json(
     cache_file = _cache_path(cache_dir, url, ".json")
     if _fresh(cache_file, ttl_hours):
         return json.loads(cache_file.read_text(encoding="utf-8")), True
-    body = fetch_bytes(url, accept="application/json", timeout=timeout, retries=retries)
-    try:
-        data = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise FetchError(f"Not valid JSON from {redact(url)}: {exc}") from None
+    data = _decode_json(fetch_bytes(url, accept="application/json", timeout=timeout,
+                                    retries=retries), url)
+    if cache_file is not None:
+        cache_file.write_text(json.dumps(data), encoding="utf-8")
+    return data, False
+
+
+def post_json(
+    url: str,
+    body: dict[str, Any],
+    cache_dir: Optional[Path] = None,
+    ttl_hours: float = 12.0,
+    timeout: float = 30.0,
+) -> tuple[Any, bool]:
+    """POST a JSON body, get JSON back. Returns (data, came_from_cache).
+    The cache key is the URL plus the body, so each search is cached separately."""
+    payload = json.dumps(body, sort_keys=True)
+    cache_file = _cache_path(cache_dir, url + "\n" + payload, ".json")
+    if _fresh(cache_file, ttl_hours):
+        return json.loads(cache_file.read_text(encoding="utf-8")), True
+    raw = fetch_bytes(url, accept="application/json", timeout=timeout,
+                      data=payload.encode("utf-8"), content_type="application/json")
+    data = _decode_json(raw, url)
     if cache_file is not None:
         cache_file.write_text(json.dumps(data), encoding="utf-8")
     return data, False

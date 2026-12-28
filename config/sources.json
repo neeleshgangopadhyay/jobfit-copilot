@@ -1,21 +1,21 @@
 {
-  "adzuna": {
-    "enabled": false,
-    "country": "in",
-    "pages": 1,
-    "max_calls_per_month": 20
-  },
+  "adzuna": {"enabled": false, "country": "in", "pages": 1, "max_calls_per_month": 20},
   "greenhouse": {
     "enabled": true,
     "boards": [
       {"token": "stripe", "company": "Stripe"},
-      {"token": "gitlab", "company": "GitLab"}
+      {"token": "gitlab", "company": "GitLab"},
+      {"token": "rubrik", "company": "Rubrik"},
+      {"token": "databricks", "company": "Databricks"},
+      {"token": "mongodb", "company": "MongoDB"},
+      {"token": "razorpaysoftwareprivatelimited", "company": "Razorpay"}
     ]
   },
   "lever": {
     "enabled": true,
     "boards": [
-      {"site": "palantir", "company": "Palantir"}
+      {"site": "palantir", "company": "Palantir"},
+      {"site": "cred", "company": "CRED"}
     ]
   },
   "ashby": {
@@ -25,6 +25,19 @@
       {"board": "ramp", "company": "Ramp"}
     ]
   },
+  "unstop": {"enabled": true, "kinds": ["internships", "jobs"], "pages": 2, "per_page": 20, "keywords": []},
+  "workday": {
+    "enabled": true,
+    "search_texts": ["intern"],
+    "pages": 3,
+    "max_details": 40,
+    "boards": [
+      {"tenant": "nvidia", "wd": "wd5", "site": "NVIDIAExternalCareerSite", "company": "NVIDIA"},
+      {"tenant": "adobe", "wd": "wd5", "site": "external_experienced", "company": "Adobe"},
+      {"tenant": "salesforce", "wd": "wd12", "site": "External_Career_Site", "company": "Salesforce"}
+    ]
+  },
+  "google_jobs": {"enabled": true, "every_n_days": 2, "per_city": false, "max_calls_per_month": 240},
   "jobspy": {
     "enabled": true,
     "sites": ["indeed", "naukri", "glassdoor", "linkedin"],
@@ -35,9 +48,21 @@
   "notices": {
     "enabled": true,
     "download_pdfs": true,
+    "keywords": [],
     "pages": [
-      {"name": "DRDO vacancies", "url": "https://www.drdo.gov.in/drdo/en/offerings/vacancies"}
-    ],
-    "keywords": []
+      {"name": "DRDO vacancies", "url": "https://www.drdo.gov.in/drdo/en/offerings/vacancies"},
+      {"name": "ISRO opportunities", "url": "https://www.isro.gov.in/ISRO_EN/ViewAllOpportunities.html"},
+      {"name": "ISRO careers notices", "url": "https://www.isro.gov.in/ISRO_EN/Careers.html"},
+      {"name": "C-DAC jobs", "url": "https://cdac.in/?id=career"},
+      {"name": "BEL careers", "url": "https://bel-india.in/careers/"},
+      {"name": "BARC recruitment", "url": "https://www.barc.gov.in/careers/recruitment.html"},
+      {"name": "IISc project staff", "url": "https://www.iisc.ac.in/careers/contract-project-staff/"},
+      {"name": "IIT Delhi IRD project posts", "url": "https://ird.iitd.ac.in/"},
+      {"name": "IIT Delhi jobs", "url": "https://home.iitd.ac.in/jobs-iitd/index.php"},
+      {"name": "CSIR recruitment", "url": "https://www.csir.res.in/en/career-opportunities/recruitment"},
+      {"name": "CSIR-NCL project jobs", "url": "https://jobs.ncl.res.in/"},
+      {"name": "NIELIT recruitment", "url": "https://www.nielit.gov.in/calicut/recruitments"},
+      {"name": "HAL careers", "url": "https://hal-india.co.in/"}
+    ]
   }
 }
