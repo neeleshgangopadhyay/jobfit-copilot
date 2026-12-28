@@ -121,6 +121,8 @@ def run(dry_run: bool = False) -> int:
                 try:
                     found = notices.fetch_page(page, config.CACHE_DIR / "notices", keywords)
                     new = [] if dry_run else db.upsert_notices(found)
+                    if not dry_run:
+                        db.prune_notices(page["url"], {n["id"] for n in found})
                     if notice_cfg.get("download_pdfs", True):
                         for n in new:
                             if n["is_pdf"]:
@@ -131,7 +133,8 @@ def run(dry_run: bool = False) -> int:
                     db.finish_run(run_id, fetched=len(found), inserted=len(new))
                     say(f"[ok]   {name:<16} links {len(found):>4}  new {len(new):>4}")
                     for n in new[:10]:
-                        say(f"         NEW: {n['title'][:100]}")
+                        end = notices.notice_fields(n.get("context", "")).get("end_date")
+                        say(f"         NEW: {n['title'][:90]}" + (f"  (closes {end})" if end else ""))
                 except FetchError as exc:
                     db.finish_run(run_id, error=str(exc))
                     say(f"[fail] {name:<16} {exc}")

@@ -19,12 +19,16 @@ Day 4's embedding version is compared against this one on hand-labelled pairs):
      on the first real run (2,411 jobs) wrongly grouped 964 of them. Requiring
      token_sort too keeps "Intern, Machine Learning" = "Machine Learning Intern
      (2026)" (same words, year removed) but rejects added words like "Senior".
-  3. LOCATION: compatible if either side is empty or remote, or the city (the
-     part before the first comma, after aliases such as Bangalore -> bengaluru)
-     appears in the other location, or the two city names score >= 90.
-  4. Matches are joined with union-find, so A~B and B~C put A, B, C in one
+  3. SENIORITY: the seniority words (senior, lead, manager, intern, ...) must be
+     the same: "Manager, Forward Deployed Engineer - Tokyo" scores 88 against
+     "Forward Deployed Engineer - Tokyo" but is a different job.
+  4. LOCATION: the place is the first named part after dropping remote/hybrid
+     words, with aliases (Bangalore -> bengaluru). Same if one place appears in
+     the other location or the two names score >= 90. Only a posting naming no
+     place at all (or just "India") is a wildcard; the remote flag is ignored.
+  5. Matches are joined with union-find, so A~B and B~C put A, B, C in one
      group even if A and C alone score just under the threshold.
-  5. A job with no city (remote or blank location) matches every city, so it
+  6. A job naming no place (blank, "Remote", "India") matches every city, so it
      could chain a Pune job and a Bengaluru job into one group. Such jobs are
      attached in a second pass, and only when every job they match is already
      in ONE group; if they match two different groups, they stay on their own.
@@ -74,28 +78,51 @@ def norm_location(loc: str) -> str:
     return re.sub(r"[^a-z]+", " ", l).strip()
 
 
-def _segments(loc: str) -> list[str]:
-    """'Bangalore, Karnataka, India' -> ['bengaluru', 'karnataka', 'india']."""
-    return [x for x in (norm_location(part) for part in (loc or "").split(",")) if x]
+_NOWHERE = {"remote", "hybrid", "anywhere", "worldwide", "work from home", "wfh"}
+# Listed as just "India": counts as no specific place for this user's search.
+_ANYWHERE_FOR_USER = {"india"}
+
+
+def _places(loc: str) -> list[str]:
+    """'Remote, Bangalore, Karnataka' -> ['bengaluru', 'karnataka'];
+    'US - Remote' -> ['us']. Remote/hybrid words are dropped, places kept."""
+    out = []
+    for part in (loc or "").split(","):
+        words = [w for w in norm_location(part).split() if w not in _NOWHERE]
+        if words:
+            out.append(" ".join(words))
+    return out
 
 
 def is_wildcard(job: dict[str, Any]) -> bool:
-    """No usable city: remote, blank, or only a country / 'anywhere'."""
-    segs = _segments(job.get("location", ""))
-    return (bool(job.get("is_remote")) or not segs
-            or all(s in ("remote", "india", "anywhere", "worldwide") for s in segs))
+    """True only when the posting names no place at all (or just "India").
+
+    The remote flag is NOT used: OpenAI lists jobs such as "Applied AI
+    Architect, Singapore" as remote-eligible, and treating every remote job
+    as "anywhere" grouped Singapore, Seoul and Delhi postings together on the
+    first real run. A named city or country always counts."""
+    places = _places(job.get("location", ""))
+    return not places or all(p in _ANYWHERE_FOR_USER for p in places)
 
 
 def same_location(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Same city? The city is the part before the first comma. Whole city names
-    are compared, never single words: "San Francisco" is not "San Jose", and
-    "New York" is not "Newark"."""
+    """Same place? The place is the first named part ("Remote, Spain" -> spain).
+    Whole names are compared, never single words: "San Francisco" is not
+    "San Jose", and "New York" is not "Newark"."""
     if is_wildcard(a) or is_wildcard(b):
         return True
-    sa, sb = _segments(a.get("location", "")), _segments(b.get("location", ""))
-    if sa[0] in sb or sb[0] in sa:
+    pa, pb = _places(a.get("location", "")), _places(b.get("location", ""))
+    if pa[0] in pb or pb[0] in pa:
         return True
-    return fuzz.ratio(sa[0], sb[0]) >= LOCATION_THRESHOLD   # small spelling differences
+    return fuzz.ratio(pa[0], pb[0]) >= LOCATION_THRESHOLD   # small spelling differences
+
+
+_SENIORITY = re.compile(r"\b(senior|sr|junior|jr|lead|principal|staff|manager|head|director|"
+                        r"vp|chief|associate|intern|trainee|apprentice)\b")
+
+
+def _seniority(title: str) -> frozenset[str]:
+    return frozenset(_SENIORITY.findall(title))
 
 
 def is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -106,6 +133,8 @@ def is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return False
     if fuzz.token_sort_ratio(ta, tb) < TITLE_SORT_THRESHOLD:
         return False
+    if _seniority(ta) != _seniority(tb):
+        return False   # "Manager, X" or "Senior X" is a different job from "X"
     return same_location(a, b)
 
 

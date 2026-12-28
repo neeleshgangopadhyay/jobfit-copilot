@@ -276,13 +276,17 @@ class Database:
     # ------------------------------------------------------------- notices
     def upsert_notices(self, notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Store notices; return only the ones never seen before (the "new" list
-        the dashboard highlights). Re-seen notices just get last_seen updated."""
+        the dashboard highlights). Re-seen notices get title, context and
+        last_seen refreshed."""
         new: list[dict[str, Any]] = []
         now = utc_now_iso()
         with self.transaction() as conn:
             for n in notices:
                 if conn.execute("SELECT 1 FROM notices WHERE id = ?", (n["id"],)).fetchone():
-                    conn.execute("UPDATE notices SET last_seen = ? WHERE id = ?", (now, n["id"]))
+                    # refresh title/context too: a better title rule fixes old rows
+                    conn.execute(
+                        "UPDATE notices SET title = ?, context = ?, last_seen = ? WHERE id = ?",
+                        (n["title"], n.get("context", ""), now, n["id"]))
                     continue
                 conn.execute(
                     "INSERT INTO notices (id, page_name, page_url, url, title, context, is_pdf, "
@@ -292,6 +296,16 @@ class Database:
                 )
                 new.append(n)
         return new
+
+    def prune_notices(self, page_url: str, keep_ids: set[str]) -> int:
+        """Delete notices from this page that it no longer lists. Expired
+        vacancies leave the page, and links the filter now rejects (menu links
+        stored by an older version) go too. Called only after a successful fetch."""
+        with self.transaction() as conn:
+            ids = [r[0] for r in conn.execute("SELECT id FROM notices WHERE page_url = ?", (page_url,))]
+            gone = [i for i in ids if i not in keep_ids]
+            conn.executemany("DELETE FROM notices WHERE id = ?", [(i,) for i in gone])
+        return len(gone)
 
     def set_notice_pdf_text(self, notice_id: str, text: str) -> None:
         with self.transaction() as conn:

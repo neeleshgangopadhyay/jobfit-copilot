@@ -3,7 +3,7 @@
 Prints
   1. jobs per source, and the last run of each source (the "source health" view)
   2. Indeed vs Glassdoor overlap: are the two portals returning the same postings?
-  3. every stored notice: title, address and the text before its link
+  3. every stored notice: title, advertisement no., closing date, days left
   4. dedup re-run with the current rules, and the 8 largest duplicate groups
      (so a bad grouping rule is visible at once, as on the first Day 2 run)
 
@@ -12,10 +12,12 @@ Read-only except for step 4, which rewrites the job_groups table.
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import date
 
 from . import config
 from .core.db import Database
 from .ml.dedup.rules import group_duplicates
+from .sources.notices import notice_fields
 
 
 def main() -> None:
@@ -42,11 +44,18 @@ def main() -> None:
     for r in c.execute("SELECT url FROM jobs WHERE source = 'jobspy:glassdoor' LIMIT 3"):
         print(f"   sample glassdoor url: {r['url'][:110]}")
 
-    print("\n== 3. Notices")
+    print("\n== 3. Notices (soonest deadline first)")
+    rows = []
     for n in db.list_notices():
-        print(f"   - {n['title'][:90]}")
+        f = notice_fields(n["context"])
+        rows.append((f["end_date"] or "9999-12-31", n, f))
+    for end, n, f in sorted(rows, key=lambda r: r[0]):
+        left = (date.fromisoformat(end) - date.today()).days if f["end_date"] else None
+        when = f"closes {end} ({left} days left)" if left is not None and left >= 0 else (
+            f"CLOSED {end}" if left is not None else "no closing date found")
+        print(f"   - {n['title'][:95]}")
+        print(f"     {when}   advt: {f['advt_no'] or '-'}")
         print(f"     {n['url'][:110]}")
-        print(f"     before link: {n['context'][-150:]!r}")
 
     print("\n== 4. Dedup with current rules")
     jobs = db.list_jobs(limit=100_000)

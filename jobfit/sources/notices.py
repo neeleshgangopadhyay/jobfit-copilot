@@ -14,7 +14,14 @@ ones that look like openings, which works on any page and survives redesigns:
      what is new.
 
 The text before each link is stored as `context`: dates and advertisement
-numbers sit there, and Day 6's field extractor reads them.
+numbers sit there, and `notice_fields()` reads them (DRDO's listing gives
+Advertisement No, Published Date, Start Date and End Date for every notice).
+
+Which links count as a notice: a PDF, OR a link with a date (dd/mm/yyyy) in the
+text just before it, OR a link whose own text names an opening (internship,
+JRF, apprentice, ...). On DRDO's real page this keeps the 12 vacancies and
+drops menu links such as "View Archive", "Know More About Vacancies" and
+"Schemes and Services", which merely contain the word "vacancies".
 """
 from __future__ import annotations
 
@@ -40,6 +47,12 @@ _GENERIC = {"view", "open", "download", "click here", "here", "pdf", "advertisem
             "more", "read more", "link", "english", "hindi", "advertisement in hindi",
             "view more", "view details", "know more", "see more", "more details",
             "apply", "apply now", "apply online", "apply here", "corrigendum"}
+# Words that name a real opening. "vacancy"/"advertisement" are left out on
+# purpose: menu links such as "Know More About Vacancies" contain them.
+_STRONG = ("intern", "apprentice", "trainee", "fellow", "jrf", "srf", "research associate",
+           "project associate", "recruitment", "walk-in", "walk in", "engagement",
+           "scientist", "young professional")
+_DATE = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b")
 # Links that are never notices: site navigation, social media, mail.
 _SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "#")
 
@@ -71,7 +84,7 @@ class _LinkCollector(HTMLParser):
             # Only text since the previous link belongs to this link. Without this,
             # the heading of notice 1 leaks into notice 2 (an "Annual Report"
             # link right after a JRF notice would look like a JRF notice).
-            since = clean_whitespace("".join(self._since))[-400:]
+            since = clean_whitespace("".join(self._since))[-1500:]
             self.links.append({"href": self._href, "text": " ".join(self._anchor).strip(),
                                "before": since})
             self._href = None
@@ -126,6 +139,11 @@ def parse_page(
         haystack = f"{title} {link['before']} {url}".lower()
         if not any(k in haystack for k in keywords):
             continue
+        own_text = clean_whitespace(link["text"]).lower()
+        evidence = (is_pdf or _DATE.search(link["before"])
+                    or any(k in own_text for k in _STRONG))
+        if not evidence:
+            continue   # menu / navigation link that only mentions vacancies
         # A non-PDF link on another site is usually a logo or partner link.
         if not is_pdf and urlparse(url).netloc not in ("", page_host):
             continue
@@ -136,6 +154,39 @@ def parse_page(
             "title": title[:300], "context": link["before"], "is_pdf": is_pdf,
         })
     return notices
+
+
+_FIELD_LABELS = {
+    "advt_no": r"advertisement no\.?|advt\.? no\.?",
+    "published": r"published date|published on|date of publication",
+    "start_date": r"start date|opening date",
+    "end_date": r"end date|last date|due date|closing date",
+}
+
+
+def _iso(day: str, month: str, year: str) -> str | None:
+    try:
+        from datetime import date
+        return date(int(year), int(month), int(day)).isoformat()
+    except ValueError:
+        return None
+
+
+def notice_fields(context: str) -> dict[str, str | None]:
+    """Read 'End Date 31/12/2026'-style fields from the text before a link.
+    Dates come back as ISO (2026-12-31) so they sort and count down."""
+    out: dict[str, str | None] = {}
+    for field, labels in _FIELD_LABELS.items():
+        m = re.search(rf"(?:{labels})\s*:?\s*([^\n]*\n?[^\n]*)", context, re.I)
+        value = m.group(1).strip() if m else ""
+        if field == "advt_no":
+            first = value.splitlines()[0].strip() if value else ""
+            # an empty field is followed straight by the next label
+            out[field] = first if first and not re.match(r"published|start|end", first, re.I) else None
+        else:
+            d = _DATE.search(value)
+            out[field] = _iso(*d.groups()) if d else None
+    return out
 
 
 def fetch_page(

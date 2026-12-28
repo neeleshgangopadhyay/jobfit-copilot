@@ -193,7 +193,6 @@ def test_example_config_is_valid_json_and_linkedin_off():
     assert cfg["jobspy"]["linkedin_opt_in"] is False
 
 
-
 def test_dedup_rejects_titles_that_only_add_words():
     # first live run: token_set_ratio scored these 100 and merged them
     jobs = [
@@ -209,8 +208,42 @@ def test_dedup_rejects_titles_that_only_add_words():
     assert len(set(g.values())) == 7
 
 
-def test_view_more_links_take_the_heading_as_title():
-    html = """<div><h3>ADE Bengaluru invites applications for JRF in Machine Learning</h3>
-    <a href="/drdo/en/vacancy/ade-jrf">View More</a></div>"""
+def test_drdo_real_layout_titles_dates_and_menu_links():
+    # layout copied from DRDO's vacancies page as seen on the first live run
+    html = (FIX / "drdo_listing_sample.html").read_text(encoding="utf-8")
     found = notices.parse_page(html, "https://www.drdo.gov.in/drdo/en/offerings/vacancies", "DRDO")
-    assert found[0]["title"].startswith("ADE Bengaluru invites")
+    assert len(found) == 2           # Schemes and Services / View Archive / Know More dropped
+    issa, adrde = found
+    assert issa["title"].startswith("ISSA, Delhi invites application")
+    f = notices.notice_fields(issa["context"])
+    assert f == {"advt_no": "ISSA/HRD/JRF/2026-27/01", "published": "2026-12-14",
+                 "start_date": "2026-12-14", "end_date": "2027-01-05"}
+    g = notices.notice_fields(adrde["context"])
+    assert g["advt_no"] is None and g["end_date"] == "2027-01-13"
+
+
+def test_prune_removes_links_no_longer_listed(tmp_path):
+    db = Database(tmp_path / "t.sqlite3")
+    page = "https://www.drdo.gov.in/drdo/en/offerings/vacancies"
+    old = [{"id": "menu1", "page_name": "DRDO", "page_url": page, "url": "u1", "title": "View Archive"}]
+    db.upsert_notices(old)
+    html = (FIX / "drdo_listing_sample.html").read_text(encoding="utf-8")
+    found = notices.parse_page(html, page, "DRDO")
+    db.upsert_notices(found)
+    assert db.prune_notices(page, {n["id"] for n in found}) == 1
+    assert {n["id"] for n in db.list_notices()} == {n["id"] for n in found}
+    db.close()
+
+
+def test_dedup_remote_flag_with_city_is_not_a_wildcard():
+    # first live run: OpenAI jobs naming a city but flagged remote merged across countries
+    jobs = [
+        _job(1, "Applied AI Architect", "OpenAI", "Singapore", remote=True),
+        _job(2, "Applied AI Architect", "OpenAI", "Seoul, South Korea", remote=True),
+        _job(3, "Applied AI Architect", "OpenAI", "Delhi, India", remote=True),
+        _job(4, "Solutions Architect - ESP", "GitLab", "Remote, Spain", remote=True),
+        _job(5, "Solutions Architect - NL", "GitLab", "Remote, Netherlands", remote=True),
+        _job(6, "Forward Deployed Engineer - Tokyo", "OpenAI", "Tokyo, Japan"),
+        _job(7, "Manager, Forward Deployed Engineer - Tokyo", "OpenAI", "Tokyo, Japan"),
+    ]
+    assert len(set(group_duplicates(jobs).values())) == 7
