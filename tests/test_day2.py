@@ -138,9 +138,10 @@ def test_notices_table_reports_only_new(tmp_path):
 
 
 # ------------------------------------------------------------------ dedup
-def _job(i, title, company, location, remote=False):
+def _job(i, title, company, location, remote=False, source=None):
+    # default: every test job comes from a different portal, as cross-portal dedup expects
     return {"id": f"id{i:02d}", "title": title, "company": company,
-            "location": location, "is_remote": remote}
+            "location": location, "is_remote": remote, "source": source or f"portal{i}"}
 
 
 def test_normalisers():
@@ -247,3 +248,28 @@ def test_dedup_remote_flag_with_city_is_not_a_wildcard():
         _job(7, "Manager, Forward Deployed Engineer - Tokyo", "OpenAI", "Tokyo, Japan"),
     ]
     assert len(set(group_duplicates(jobs).values())) == 7
+
+
+def test_dedup_same_board_only_merges_exact_reposts():
+    # third live run: OpenAI's own board, similar titles, all separate openings
+    b = "ashby:openai"
+    jobs = [
+        _job(1, "Software Engineer, Cloud Infrastructure", "OpenAI", "San Francisco", source=b),
+        _job(2, "Software Engineer, Compute Infrastructure", "OpenAI", "San Francisco", source=b),
+        _job(3, "Software Engineer, IP Infrastructure", "OpenAI", "San Francisco", source=b),
+        _job(4, "Forward Deployed Software Engineer, New Grad", "Palantir", "New York, NY", source="lever:palantir"),
+        _job(5, "Forward Deployed Software Engineer, Internship", "Palantir", "New York, NY", source="lever:palantir"),
+        _job(6, "Research Engineer, Post Training", "OpenAI", "San Francisco", source=b),
+        _job(7, "Research Engineer, Post Training", "OpenAI", "San Francisco", source=b),   # exact re-post
+    ]
+    g = group_duplicates(jobs)
+    assert g["id06"] == g["id07"]
+    assert len(set(g.values())) == 6
+
+
+def test_internship_and_new_grad_are_different_seniority():
+    jobs = [
+        _job(1, "Forward Deployed Software Engineer, New Grad", "Palantir", "New York, NY"),
+        _job(2, "Forward Deployed Software Engineer, Internship", "Palantir", "New York, NY"),
+    ]
+    assert len(set(group_duplicates(jobs).values())) == 2

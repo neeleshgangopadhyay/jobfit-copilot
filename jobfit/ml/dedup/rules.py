@@ -8,6 +8,12 @@ Showing it three times wastes your attention and skews the ranker.
 How it decides (each step is cheap and explainable, which matters because
 Day 4's embedding version is compared against this one on hand-labelled pairs):
 
+  0. CROSS-PORTAL ONLY: two jobs from the same source (e.g. both from
+     OpenAI's own board) are separate openings unless their normalised title
+     AND place are identical (a re-post). Fuzzy matching inside one board
+     merged "Software Engineer, Cloud Infrastructure" with "..., IP
+     Infrastructure" on the third real run; a company's own board does not
+     list one job twice under two names.
   1. BLOCK by normalised company: only jobs at the same company are compared.
      This turns an all-pairs comparison (n^2 over thousands of jobs) into many
      small ones, and a job at a different company is never the same job.
@@ -118,7 +124,8 @@ def same_location(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 _SENIORITY = re.compile(r"\b(senior|sr|junior|jr|lead|principal|staff|manager|head|director|"
-                        r"vp|chief|associate|intern|trainee|apprentice)\b")
+                        r"vp|chief|associate|intern|internship|trainee|apprentice|"
+                        r"new grad|graduate|fresher)\b")
 
 
 def _seniority(title: str) -> frozenset[str]:
@@ -129,6 +136,9 @@ def is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
     if norm_company(a.get("company", "")) != norm_company(b.get("company", "")):
         return False
     ta, tb = norm_title(a["title"]), norm_title(b["title"])
+    if a.get("source") and a.get("source") == b.get("source"):
+        # same portal/board: only an exact re-post counts
+        return ta == tb and _places(a.get("location", ""))[:1] == _places(b.get("location", ""))[:1]
     if fuzz.token_set_ratio(ta, tb) < TITLE_THRESHOLD:
         return False
     if fuzz.token_sort_ratio(ta, tb) < TITLE_SORT_THRESHOLD:
@@ -139,7 +149,7 @@ def is_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def group_duplicates(jobs: list[dict[str, Any]]) -> dict[str, str]:
-    """jobs: dicts with id, title, company, location, is_remote.
+    """jobs: dicts with id, title, company, location, is_remote, source.
     Returns job_id -> group_id for every job (singletons map to themselves)."""
     parent = {j["id"]: j["id"] for j in jobs}
 
