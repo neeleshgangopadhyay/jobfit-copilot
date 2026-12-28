@@ -1,9 +1,9 @@
 {
   "adzuna": {
-    "enabled": true,
+    "enabled": false,
     "country": "in",
     "pages": 1,
-    "max_calls_per_month": 800
+    "max_calls_per_month": 20
   },
   "greenhouse": {
     "enabled": true,
@@ -11,5 +11,33 @@
       {"token": "stripe", "company": "Stripe"},
       {"token": "gitlab", "company": "GitLab"}
     ]
+  },
+  "lever": {
+    "enabled": true,
+    "boards": [
+      {"site": "palantir", "company": "Palantir"}
+    ]
+  },
+  "ashby": {
+    "enabled": true,
+    "boards": [
+      {"board": "openai", "company": "OpenAI"},
+      {"board": "ramp", "company": "Ramp"}
+    ]
+  },
+  "jobspy": {
+    "enabled": true,
+    "sites": ["indeed", "naukri", "glassdoor", "google", "linkedin"],
+    "linkedin_opt_in": false,
+    "results_wanted": 20,
+    "hours_old": 168
+  },
+  "notices": {
+    "enabled": true,
+    "download_pdfs": true,
+    "pages": [
+      {"name": "DRDO vacancies", "url": "https://www.drdo.gov.in/drdo/en/offerings/vacancies"}
+    ],
+    "keywords": []
   }
 }

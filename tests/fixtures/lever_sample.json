@@ -1,0 +1,24 @@
+[
+  {
+    "id": "a1b2c3d4-0001",
+    "text": "Machine Learning Intern",
+    "categories": {"location": "Bengaluru", "commitment": "Intern", "team": "AI"},
+    "descriptionPlain": "Join our applied ML team.",
+    "lists": [{"text": "What you'll do", "content": "<li>Train models</li><li>Ship APIs</li>"}],
+    "additionalPlain": "Stipend provided.",
+    "hostedUrl": "https://jobs.lever.co/example/a1b2c3d4-0001",
+    "applyUrl": "https://jobs.lever.co/example/a1b2c3d4-0001/apply",
+    "workplaceType": "on-site",
+    "createdAt": 1766217600000,
+    "salaryRange": {"currency": "INR", "interval": "per-month-salary", "min": 30000, "max": 40000}
+  },
+  {
+    "id": "a1b2c3d4-0002",
+    "text": "Platform Engineer",
+    "categories": {"location": "", "allLocations": ["Remote, India"], "commitment": "Full-time"},
+    "description": "<p>Kubernetes and Go.</p>",
+    "hostedUrl": "https://jobs.lever.co/example/a1b2c3d4-0002",
+    "workplaceType": "remote"
+  },
+  {"text": "Missing id is skipped", "hostedUrl": "https://x"}
+]

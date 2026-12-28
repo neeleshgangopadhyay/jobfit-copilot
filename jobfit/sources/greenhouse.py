@@ -11,7 +11,7 @@ boards.greenhouse.io/stripe -> "stripe". Choose them in config/sources.json.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from ..core.normalise import clean_whitespace, guess_job_type, html_to_text, looks_remote
 from ..core.schema import Job
@@ -45,11 +45,24 @@ def parse_board(payload: dict[str, Any], token: str, company: str) -> list[Job]:
     return jobs
 
 
-def fetch(boards: list[dict[str, str]], cache_dir: Optional[Path] = None) -> list[Job]:
-    """boards: [{"token": "stripe", "company": "Stripe"}, ...]"""
+def fetch(
+    boards: list[dict[str, str]], cache_dir: Optional[Path] = None,
+    progress: Optional[Callable[[str], None]] = None,
+) -> list[Job]:
+    """boards: [{"token": "stripe", "company": "Stripe"}, ...]
+
+    `progress` prints one line per company. A large board (every role a company
+    has, with full descriptions) can take a while to download the first time;
+    a line per board shows the run is working, not stuck.
+    """
     jobs: list[Job] = []
     for b in boards:
         token = b["token"].strip()
-        data, _ = get_json(BASE.format(token=token), cache_dir=cache_dir)
-        jobs.extend(parse_board(data, token, b.get("company", "")))
+        if progress:
+            progress(f"greenhouse:{token} downloading...")
+        data, cached = get_json(BASE.format(token=token), cache_dir=cache_dir)
+        found = parse_board(data, token, b.get("company", ""))
+        if progress:
+            progress(f"greenhouse:{token} {len(found)} jobs{' (cached)' if cached else ''}")
+        jobs.extend(found)
     return jobs

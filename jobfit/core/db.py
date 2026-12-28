@@ -9,7 +9,9 @@ Tables created now (Day 1):
   api_usage     calls per source per month, so Adzuna's free quota is never blown
   feedback      Save / Skip / Applied clicks: training data for the ranker (Day 6)
   applications  the tracker (Saved -> Applied -> Interview -> Offer/Rejected)
-Notices get their own table on Day 2, when the notice watcher exists.
+Added on Day 2:
+  notices       recruitment notices found by the notice watcher (DRDO, ...)
+  job_groups    which stored jobs are the same job seen on several portals
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ from typing import Any, Iterator, Optional
 
 from .schema import Job, utc_now_iso
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: notices + job_groups tables (created by IF NOT EXISTS, no migration needed)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -86,6 +88,27 @@ CREATE TABLE IF NOT EXISTS applications (
                ('saved', 'applied', 'interview', 'offer', 'rejected', 'withdrawn')),
     notes      TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
+);
+
+-- Day 2: recruitment notices (DRDO, EME, ...), one row per link.
+CREATE TABLE IF NOT EXISTS notices (
+    id          TEXT PRIMARY KEY,
+    page_name   TEXT NOT NULL,
+    page_url    TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    context     TEXT NOT NULL DEFAULT '',   -- text around the link (dates live here)
+    is_pdf      INTEGER NOT NULL DEFAULT 0,
+    pdf_text    TEXT,                        -- filled when the PDF is downloaded
+    first_seen  TEXT NOT NULL,
+    last_seen   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notices_first_seen ON notices (first_seen);
+
+-- Day 2: cross-portal duplicates. Jobs sharing a group_id are the same job.
+CREATE TABLE IF NOT EXISTS job_groups (
+    job_id   TEXT PRIMARY KEY REFERENCES jobs (id),
+    group_id TEXT NOT NULL
 );
 """
 
@@ -249,6 +272,53 @@ class Database:
             "SELECT * FROM applications WHERE job_id = ?", (job_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    # ------------------------------------------------------------- notices
+    def upsert_notices(self, notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Store notices; return only the ones never seen before (the "new" list
+        the dashboard highlights). Re-seen notices just get last_seen updated."""
+        new: list[dict[str, Any]] = []
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            for n in notices:
+                if conn.execute("SELECT 1 FROM notices WHERE id = ?", (n["id"],)).fetchone():
+                    conn.execute("UPDATE notices SET last_seen = ? WHERE id = ?", (now, n["id"]))
+                    continue
+                conn.execute(
+                    "INSERT INTO notices (id, page_name, page_url, url, title, context, is_pdf, "
+                    "first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (n["id"], n["page_name"], n["page_url"], n["url"], n["title"],
+                     n.get("context", ""), int(n.get("is_pdf", False)), now, now),
+                )
+                new.append(n)
+        return new
+
+    def set_notice_pdf_text(self, notice_id: str, text: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE notices SET pdf_text = ? WHERE id = ?", (text, notice_id))
+
+    def list_notices(self, limit: int = 500) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM notices ORDER BY first_seen DESC LIMIT ?", (limit,)
+        )
+        return [dict(r) | {"is_pdf": bool(r["is_pdf"])} for r in rows]
+
+    # ---------------------------------------------------------- duplicates
+    def save_groups(self, groups: dict[str, str]) -> None:
+        """groups: job_id -> group_id. Replaces earlier groups for those jobs."""
+        with self.transaction() as conn:
+            conn.executemany(
+                "INSERT INTO job_groups (job_id, group_id) VALUES (?, ?) "
+                "ON CONFLICT (job_id) DO UPDATE SET group_id = excluded.group_id",
+                list(groups.items()),
+            )
+
+    def duplicate_count(self) -> int:
+        """How many stored jobs are extra copies of a job seen elsewhere."""
+        return self.conn.execute(
+            "SELECT COALESCE(SUM(n - 1), 0) FROM "
+            "(SELECT COUNT(*) AS n FROM job_groups GROUP BY group_id HAVING n > 1)"
+        ).fetchone()[0]
 
 
 def _job_row(row: sqlite3.Row) -> dict[str, Any]:

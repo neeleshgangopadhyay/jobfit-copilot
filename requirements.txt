@@ -1,8 +1,9 @@
-# Day 1 needs only the Python standard library (3.10+) plus pytest for tests.
 pytest>=7
 
-# Optional, only to read a PDF resume directly (otherwise use a .txt resume):
-# pypdf>=4
+# Day 2
+python-jobspy>=1.5      # portals: Indeed, Naukri, Glassdoor, Google Jobs, LinkedIn (opt-in)
+rapidfuzz>=3            # dedup v1: fuzzy title/location matching
+pypdf>=4                # text of notice PDFs (and PDF resumes)
 
 # Later days (added when we reach them): scikit-learn, xgboost, shap,
-# sentence-transformers, torch, mlflow, streamlit, fastapi, python-jobspy, rapidfuzz
+# sentence-transformers, torch, mlflow, streamlit, fastapi

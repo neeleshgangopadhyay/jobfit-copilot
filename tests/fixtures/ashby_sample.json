@@ -1,0 +1,40 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "title": "AI Research Intern",
+      "location": "Bengaluru, India",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "descriptionPlain": "Work on LLM evaluation.",
+      "publishedAt": "2026-12-15T10:00:00.000+00:00",
+      "employmentType": "Intern",
+      "jobUrl": "https://jobs.ashbyhq.com/example/111",
+      "applyUrl": "https://jobs.ashbyhq.com/example/111/application",
+      "compensation": {
+        "compensationTierSummary": "₹50K – ₹60K per month",
+        "summaryComponents": [
+          {"compensationType": "EquityPercentage", "interval": "NONE", "currencyCode": null, "minValue": 0.1, "maxValue": 0.2},
+          {"compensationType": "Salary", "interval": "1 MONTH", "currencyCode": "INR", "minValue": 50000, "maxValue": 60000}
+        ]
+      }
+    },
+    {
+      "title": "Hidden role",
+      "location": "Remote",
+      "isListed": false,
+      "jobUrl": "https://jobs.ashbyhq.com/example/222",
+      "employmentType": "FullTime"
+    },
+    {
+      "title": "Staff Engineer",
+      "location": "Remote",
+      "isListed": true,
+      "isRemote": true,
+      "descriptionHtml": "<p>Rust.</p>",
+      "employmentType": "FullTime",
+      "jobUrl": "https://jobs.ashbyhq.com/example/333"
+    }
+  ]
+}
