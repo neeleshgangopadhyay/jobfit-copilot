@@ -126,6 +126,16 @@ def test_score_jobs_deep_output_like_classical(trained):
     assert "python" in out[0]["matched"] and out[0]["reasons"] == []
 
 
+def test_retraining_one_model_keeps_the_other_in_results(trained, tiny_bases):
+    # found on the first real run: `--models cross` rewrote results.json without the bi row
+    deep.main(["--synthetic", "--models", "cross", "--epochs", "1", "--lr", "1e-3",
+               "--cross-base", tiny_bases["cross"], "--out", str(trained)])
+    res = json.loads((trained / "results.json").read_text(encoding="utf-8"))
+    assert set(res["results"]) == {"rung3_bi_encoder", "rung4_cross_encoder"}
+    assert len(res["history"]["rung4_cross_encoder"]) == 1          # the new cross run
+    assert "rung3_bi_encoder" in (trained / "results.md").read_text(encoding="utf-8")
+
+
 def test_missing_model_folder_gives_clear_error(tmp_path):
     with pytest.raises(FileNotFoundError, match="Train first"):
         deep.DeepScorer("bi", tmp_path / "nothing")

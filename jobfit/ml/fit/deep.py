@@ -336,6 +336,14 @@ def main(argv=None) -> None:
         if dev.type == "cuda":
             torch.cuda.empty_cache()
 
+    # keep earlier deep results for models not retrained in this run, so
+    # `--models cross` does not drop the bi-encoder row from the table
+    prev = out / "results.json"
+    if prev.exists():
+        old = json.loads(prev.read_text(encoding="utf-8"))
+        if old.get("synthetic") == args.synthetic:
+            results = {**old.get("results", {}), **results}
+            histories = {**old.get("history", {}), **histories}
     table, allres = combined_table(results, DAY3_DIR / "results.json")
     print("\n" + table)
     stamp = time.strftime("%Y-%m-%d %H:%M")
