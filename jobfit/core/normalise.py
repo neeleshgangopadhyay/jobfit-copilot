@@ -47,8 +47,15 @@ def html_to_text(raw: str) -> str:
     if not raw:
         return ""
     # Greenhouse's `content` is escaped HTML: "&lt;p&gt;Hello&lt;/p&gt;".
-    # Unescape once so the parser sees real tags.
-    text = html.unescape(raw) if "&lt;" in raw or "&gt;" in raw else raw
+    # Some boards (Razorpay's) escape it TWICE ("&amp;lt;p&amp;gt;"): one
+    # unescape left "<span style=...>" as text, and "span" and "style" ended up
+    # among the scam model's top words (found on Day 5). So unescape until no
+    # escaped tag is left, at most 3 times.
+    text = raw
+    for _ in range(3):
+        if not re.search(r"&(amp;)*(lt|gt);", text):
+            break
+        text = html.unescape(text)
     parser = _TextExtractor()
     parser.feed(text)
     parser.close()
