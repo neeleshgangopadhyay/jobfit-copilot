@@ -3,6 +3,7 @@
     python -m jobfit.ml.fit.score                  # top 20 in India (+ your cities)
     python -m jobfit.ml.fit.score --top 50 --all   # every location
     python -m jobfit.ml.fit.score --model rung1_logreg
+    python -m jobfit.ml.fit.score --model rung4_cross_encoder   # Day 4 models: Ubuntu/WSL only
 
 Scores are saved in the `fit_scores` table (one row per job and model), which
 the ranker (Day 6) and the dashboard (Day 7) read. The table lives with the ML
@@ -27,7 +28,12 @@ from ... import config
 from ...core.db import Database
 from ...core.profile import Profile, load_profile, read_resume_text, read_text_any
 from ...core.schema import utc_now_iso
+from .skills import extract_skills
 from .train import BUNDLE
+
+# Day 4 transformer models: name -> kind in deep.py. They need PyTorch, which
+# is imported only when one of these is chosen, so Windows keeps working.
+DEEP_MODELS = {"rung3_bi_encoder": "bi", "rung4_cross_encoder": "cross"}
 
 FIT_SCORES_SQL = """
 CREATE TABLE IF NOT EXISTS fit_scores (
@@ -129,11 +135,26 @@ def score_jobs(bundle: dict, resume: str, jobs: list[dict], model_name: str | No
     return out
 
 
+def score_jobs_deep(scorer, resume: str, jobs: list[dict]) -> list[dict]:
+    """Same output as score_jobs, from a Day 4 transformer. Matched/missing
+    skills come from the same skill vocabulary; there are no Shapley reasons
+    (the model reads raw text, not the 17 hand-made features)."""
+    texts = [job_text(j) for j in jobs]
+    p = scorer.score(resume, texts)
+    have = extract_skills(resume)
+    out = []
+    for job, text, score in zip(jobs, texts, p):
+        want = extract_skills(text)
+        out.append({"job": job, "score": float(score), "matched": sorted(have & want),
+                    "missing": sorted(want - have), "reasons": [], "model": scorer.name})
+    return out
+
+
 def explain(bundle: dict, resume: str, items: list[dict], exp_years: float | None = None) -> None:
     """Fill `reasons` with the 3 features that moved each job's score most,
     either way. Needs a model with a `shap` method (rung 2); others are left
     without reasons."""
-    if not items:
+    if not items or bundle is None or items[0]["model"] not in bundle["models"]:
         return
     model = bundle["models"][items[0]["model"]]
     if not hasattr(model, "shap"):
@@ -202,17 +223,23 @@ def main(argv=None) -> None:
     if len(resume.strip()) < 200:
         raise SystemExit("Your resume text looks empty or very short. Check data\\resume.txt.")
 
-    bundle = load_bundle()
-    if bundle.get("synthetic"):
-        print("WARNING: these models were trained on SYNTHETIC data. Run "
-              "python -m jobfit.ml.fit.train for real ones.\n")
-
     db = Database(config.DB_PATH)
     jobs = db.list_jobs(limit=1_000_000)
     exp_years = profile.experience_years if profile else None
-    print(f"Scoring {len(jobs)} jobs with {args.model or bundle['best']} "
-          f"(experience: {'from resume (guess)' if exp_years is None else f'{exp_years:g} years, from profile'}) ...")
-    scored = score_jobs(bundle, resume, jobs, args.model, exp_years=exp_years)
+    if args.model in DEEP_MODELS:
+        from .deep import DeepScorer          # needs PyTorch: Ubuntu/WSL
+        bundle = None
+        scorer = DeepScorer(DEEP_MODELS[args.model])
+        print(f"Scoring {len(jobs)} jobs with {args.model} on {scorer.dev.type} ...")
+        scored = score_jobs_deep(scorer, resume, jobs)
+    else:
+        bundle = load_bundle()
+        if bundle.get("synthetic"):
+            print("WARNING: these models were trained on SYNTHETIC data. Run "
+                  "python -m jobfit.ml.fit.train for real ones.\n")
+        print(f"Scoring {len(jobs)} jobs with {args.model or bundle['best']} "
+              f"(experience: {'from resume (guess)' if exp_years is None else f'{exp_years:g} years, from profile'}) ...")
+        scored = score_jobs(bundle, resume, jobs, args.model, exp_years=exp_years)
 
     cities = profile.cities if profile else []
     shown = one_copy_per_group(db, scored)

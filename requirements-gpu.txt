@@ -1,0 +1,6 @@
+# Day 4+: install these only in Ubuntu (WSL), on top of requirements.txt:
+#   pip install -r requirements.txt -r requirements-gpu.txt
+# Windows Application Control blocks their compiled files on this laptop, so
+# the Windows side keeps running on requirements.txt (numpy only).
+torch>=2.4              # fine-tuning on the RTX 5050 (CUDA build from PyPI)
+transformers>=4.45      # MiniLM bi-encoder and cross-encoder (tested with 5.27)
