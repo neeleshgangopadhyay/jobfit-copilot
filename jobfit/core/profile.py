@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from .schema import JOB_TYPES
 
@@ -34,6 +34,10 @@ class Profile:
     salary_period: str = "month"            # internships in India quote a monthly stipend
     priorities: dict[str, float] = field(default_factory=dict)
     blocked_companies: list[str] = field(default_factory=list)
+    # Years of real work experience. The resume parser cannot tell school and
+    # college years from job years (it read a student's resume as 15 years),
+    # so when this is set the fit scorer uses it instead of guessing.
+    experience_years: Optional[float] = None
 
     def normalised_priorities(self) -> dict[str, float]:
         """Weights rescaled to sum to 1. Missing keys count as 0."""
@@ -73,6 +77,9 @@ def validate(data: dict[str, Any], base_dir: Path) -> list[str]:
             errors.append(f"unknown priority {k!r}; use {PRIORITY_KEYS}")
         elif not isinstance(v, (int, float)) or v < 0:
             errors.append(f"priority {k!r} must be a number >= 0")
+    ey = data.get("experience_years")
+    if ey is not None and (not isinstance(ey, (int, float)) or ey < 0):
+        errors.append("experience_years must be a number >= 0 (0 for a student)")
     rp = data.get("resume_path")
     if rp and not (base_dir / rp).exists() and not Path(rp).exists():
         errors.append(f"resume file not found: {rp}")
@@ -95,6 +102,23 @@ def load_profile(path: str | Path) -> Profile:
     return Profile(**{k: v for k, v in data.items() if k in known})
 
 
+def read_text_any(path: Path) -> str:
+    """Read a text file saved by any common Windows editor.
+
+    Notepad may save as UTF-8, UTF-8 with a BOM, or the old "ANSI" code page
+    (cp1252), where an en dash is byte 0x96 and UTF-8 decoding fails. Try them
+    in that order; cp1252 is last because it accepts almost any byte, so it
+    would happily misread real UTF-8 text if tried first.
+    """
+    raw = Path(path).read_bytes()
+    for enc in ("utf-8-sig", "cp1252"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")   # last resort: keep going, mark bad bytes
+
+
 def read_resume_text(profile: Profile, project_root: str | Path) -> str:
     """Resume as plain text.
 
@@ -106,7 +130,7 @@ def read_resume_text(profile: Profile, project_root: str | Path) -> str:
     if not p.is_absolute():
         p = Path(project_root) / p
     if p.suffix.lower() == ".txt":
-        return p.read_text(encoding="utf-8")
+        return read_text_any(p)
     if p.suffix.lower() == ".pdf":
         try:
             from pypdf import PdfReader  # optional dependency

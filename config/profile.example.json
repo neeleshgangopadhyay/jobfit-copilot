@@ -5,6 +5,7 @@
   "cities": ["Delhi", "Bengaluru", "Bhopal"],
   "remote_ok": true,
   "job_types": ["internship"],
+  "experience_years": 0,
   "salary_min": 15000,
   "salary_max": 0,
   "salary_currency": "INR",

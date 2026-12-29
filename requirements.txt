@@ -6,5 +6,10 @@ rapidfuzz>=3            # dedup v1: fuzzy title/location matching
 pypdf>=4                # text of notice PDFs (and PDF resumes)
 truststore>=0.9         # use the Windows certificate store (fixes BEL's SSL error; verification stays on)
 
-# Later days (added when we reach them): scikit-learn, xgboost, shap,
-# sentence-transformers, torch, mlflow, streamlit, fastapi
+# Day 3: fit scorer. Plain numpy only (jobfit/ml/fit/npml.py): Windows
+# Application Control on this laptop blocks newly installed compiled packages
+# (xgboost, scikit-learn, scipy), and numpy was already allowed.
+numpy>=2.0              # TF-IDF, logistic regression, boosted trees, Shapley values
+
+# Later days (added when we reach them): sentence-transformers, torch,
+# mlflow, streamlit, fastapi
