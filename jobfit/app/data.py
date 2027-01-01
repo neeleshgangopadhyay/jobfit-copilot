@@ -26,6 +26,7 @@ from ..ml.ranker import store
 from ..ml.ranker.features import FEATURES, near_dup_key
 from ..ml.ranker.model import evaluate, weights
 from ..ml.ranker.skillgap import SOFT, skill_gaps
+from ..sources.news import clean_post_text, post_closed
 
 STATUSES = ("saved", "applied", "interview", "offer", "rejected", "withdrawn")
 SORTS = ("Best for me", "Best resume match", "Newest", "Highest pay", "Apply-by soonest")
@@ -39,6 +40,33 @@ def is_news(job: dict) -> bool:
     """Found through a third-party news post (e.g. Freshershunt), not read
     from the employer's or a job portal's own listing."""
     return (job.get("source") or "").startswith("news:")
+
+
+def _same_drive_key(row: dict) -> str | None:
+    """Two news posts are the same drive when they send you to the same
+    company page (query string and trailing slash ignored)."""
+    j = row["job"]
+    if not (j.get("raw") or {}).get("official_link", True):
+        return None
+    u = (j.get("url") or "").split("?")[0].split("#")[0].rstrip("/").lower()
+    return u.removeprefix("https://").removeprefix("http://").removeprefix("www.") or None
+
+
+def merge_same_drives(rows: list[dict]) -> list[dict]:
+    """Keep the best-ranked copy of each drive; the others become
+    row["also_via"] = [(site, post url)], shown as "also posted on"."""
+    kept, seen = [], {}
+    for r in rows:
+        key = _same_drive_key(r) if is_news(r["job"]) else None
+        if key and key in seen:
+            raw = r["job"].get("raw") or {}
+            seen[key].setdefault("also_via", []).extend([(raw.get("news_site") or "?", raw.get("via") or "")]
+                                                        + r.get("also_via", []))   # and its own copies
+            continue
+        if key:
+            seen[key] = r
+        kept.append(r)
+    return kept
 
 
 def tables(db: Database) -> set[str]:
@@ -76,12 +104,15 @@ def feed(db: Database, profile, india_only=True, any_level=False, show_marked=Fa
          search: str = "", tech_only: bool = True, sort: str = "Best for me",
          modes: tuple = (), min_pay: float = 0, posted_within: int = 0,
          with_description: bool = False, today: date | None = None,
-         news: str = "include") -> tuple[list[dict], dict]:
+         news: str = "include", stale_days: int = 0) -> tuple[list[dict], dict]:
     """The ranked feed (same ranker as the command line) plus a summary.
     tech_only (on by default here) hides sales, HR, design and other
     non-technical roles that the fit model matched on their AI/ML words.
     news: "include", "exclude" (jobs found through third-party news posts
     left out) or "only" (just those, for the News drives page).
+    stale_days > 0 hides news drives older than that which give no closing
+    date (they never expire by themselves). Copies of one drive posted on
+    two news sites are merged (merge_same_drives).
     Each row also gets r["facts"]: pay, apply-by, start, duration..."""
     if news not in NEWS_MODES:
         raise ValueError(f"news must be one of {NEWS_MODES}")
@@ -96,6 +127,12 @@ def feed(db: Database, profile, india_only=True, any_level=False, show_marked=Fa
                                             f"{r['job']['location']} {r['job']['source']}".lower()
                                        for w in words)]
     _with_borrowed_description(db, rows)
+    for r in rows:
+        if is_news(r["job"]):                           # posts stored before the cleaner existed
+            raw = r["job"].get("raw") or {}
+            text = r["job"].get("description") or ""
+            r["closed_post"] = bool(raw.get("closed")) or post_closed(text)   # "This drive has closed"
+            r["job"] = dict(r["job"], description=clean_post_text(text, raw.get("post_title") or ""))
     w = weights(profile.priorities)
     for r in rows:
         r["why"] = [(f, r["feats"][f], r["parts"][f]) for f in FEATURES]   # feature, value, points
@@ -114,6 +151,11 @@ def feed(db: Database, profile, india_only=True, any_level=False, show_marked=Fa
     if with_description:
         rows = [r for r in rows if r["facts"]["has_description"]]
     rows = [r for r in rows if r["facts"]["days_left"] is None or r["facts"]["days_left"] >= 0]  # closed
+    rows = [r for r in rows if not r.get("closed_post")]       # the news post says the drive is over
+    if stale_days:
+        rows = [r for r in rows if not (is_news(r["job"]) and r["facts"]["apply_by"] is None
+                                        and r["facts"]["posted"]
+                                        and (today - date.fromisoformat(r["facts"]["posted"])).days > stale_days)]
     if sort == "Best resume match":
         rows.sort(key=lambda r: -r["feats"]["fit"])
     elif sort == "Newest":
@@ -122,6 +164,12 @@ def feed(db: Database, profile, india_only=True, any_level=False, show_marked=Fa
         rows.sort(key=lambda r: -r["monthly_pay"])
     elif sort == "Apply-by soonest":
         rows.sort(key=lambda r: r["facts"]["apply_by"] or "9999")
+    if news != "exclude":
+        rows = merge_same_drives(rows)
+        for r in rows:                                  # "also on jobcode.in" once, never its own site
+            if r.get("also_via"):
+                own = (r["job"].get("raw") or {}).get("news_site")
+                r["also_via"] = list({s: (s, u) for s, u in r["also_via"] if s != own}.values())
     info.update(weights=w, learner_share=learner.share, learned=learner.weights(), n_marks=learner.n)
     return rows, info
 

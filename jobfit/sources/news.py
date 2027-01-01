@@ -175,6 +175,50 @@ def fields(text: str) -> dict[str, str]:
     return out
 
 
+# The news site's own furniture inside a post: where the post ends (related
+# posts, share buttons...), and lines that are about the site, not the job.
+_POST_END = re.compile(r"^(related (?:posts?|jobs?)|also read|you may also like|latest (?:jobs|posts|updates)|"
+                       r"more (?:jobs|off campus|drives)|share (?:this|on)|disclaimer|leave a (?:reply|comment)|"
+                       r"about the author|tags?\s*:|post navigation|previous post|next post)\b", re.I)
+# (?<![a-z]) and not \b before the month: bylines come glued, "2026December 19, 2026 by Mahant"
+_SITE_LINE = re.compile(r"((?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}, \d{4}\s+by\b|"
+                        r"\bjoin (?:our|us|the)\b|\btelegram\b|\bwhatsapp\b|\binstagram\b|\bfollow us\b|"
+                        r"\bsubscribe\b|\bdownload (?:our|the) app\b|^click here\b|^apply now\.?$|"
+                        r"\b\d[\d,]*\s+views\b|\bsee all (?:live )?(?:off[- ]campus )?drives\b|"
+                        r"\bour free tools\b|^table of contents$|^(?:toggle|share|tweet|pin)$)", re.I)
+# The news site's own note that a drive is over ("This drive has closed —
+# applications are no longer accepted"). Such drives are hidden like drives
+# whose last date has passed.
+_CLOSED = re.compile(r"\bthis (?:drive|job|opening|internship|hiring) (?:has|is) (?:now )?(?:been )?closed\b|"
+                     r"\bapplications? (?:are|is) no longer (?:being )?accepted\b|"
+                     r"\bno longer accepting applications\b|"
+                     r"\b(?:registrations?|applications?) (?:are |is |has |have )?(?:now )?closed\b", re.I)
+
+
+def post_closed(text: str) -> bool:
+    """True when the post itself says the drive is over."""
+    return bool(_CLOSED.search(text or ""))
+
+
+def clean_post_text(text: str, title: str = "") -> str:
+    """The job part of a news post: stops at "Related posts"/"Share this"...,
+    drops bylines ("December 31, 2026 by Mahant"), channel invitations and
+    the post's title repeated. Also used on posts stored before this existed."""
+    t = re.sub(r"\s+", " ", title or "").strip().lower()
+    out = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if _POST_END.match(s):
+            break
+        low = re.sub(r"\s+", " ", s).lower()
+        if _SITE_LINE.search(s) or _CLOSED.search(s) or (t and (low == t or low.startswith(t[:60]) and len(low) <= len(t) + 20)):
+            continue
+        out.append(s)
+    return "\n".join(out)
+
+
 _TITLE_SPLIT = re.compile(r"\s+(?:off campus drive|off-campus drive|internship|virtual drive|walk[- ]in drive|"
                           r"hiring|careers|recruitment|freshers? drive)\b", re.I)
 
@@ -218,12 +262,13 @@ def parse_post(html: str, post_url: str, site: str) -> Job:
         title=clean_whitespace(role)[:200],
         company=clean_whitespace(company)[:120],
         url=link,
-        description=text[:8000],
+        description=clean_post_text(text, title)[:8000],
         location=location,
         is_remote=looks_remote(role, location),
         job_type=guess_job_type(f"{role} {title}"),
         posted_at=published_date(page.published),
         raw={"via": post_url, "news_site": site, "post_title": title, "official_link": official,
+             "closed": post_closed(text),
              **{k: v for k, v in f.items() if k in ("experience", "salary", "last date",
                                                       "degree and batch", "qualification", "job type")},
              **({"qualification": f.get("educational qualification") or f["eligibility"]}

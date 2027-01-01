@@ -52,7 +52,7 @@ def test_start_duration_qualification_experience():
     assert X.duration(job("Internship duration: three months"))[0] == "3 months"
     assert X.duration(job("You have 6 months of experience with Python"))[0] == X.NOT_STATED
     q = X.qualification(job("Pursuing B.Tech / M.Tech in CS, 2027 batch, CGPA above 7"))[0]
-    assert "B.Tech/B.E." in q and "M.Tech/M.E." in q and "2027 batch" in q and "CGPA cut-off" in q
+    assert "B.Tech/B.E." in q and "M.Tech/M.E." in q and "batch 2027" in q and "CGPA cut-off" in q
     assert X.qualification(job("Enrolled in a bachelor's degree program"))[0] == "Bachelor's"
     assert X.experience(job(raw={"experience_range": "0-1 Yrs"}))[0] == "0-1 years"
     assert X.experience(job(url="https://naukri.com/x-chennai-3-to-8-years-231226"))[0] == "3–8 years"

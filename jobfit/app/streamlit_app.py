@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import re
 import sqlite3
 import sys
 from datetime import date
@@ -50,6 +51,10 @@ PRIORITY_HELP = {
     "company": "Posted on the employer's own careers site rather than a job portal",
     "deadline": "Newer postings first (jobs rarely state a closing date)",
 }
+
+# titles that are often paid courses dressed as jobs (warned only when the portal gave no description)
+PAID_COURSE = re.compile(r"\b(trainee|training|placement)\s+program(?:me)?\b|\bbootcamp\b|"
+                         r"\bjob[- ]guarantee\b|\bpay after placement\b", re.I)
 
 st.set_page_config(page_title="JobFit Copilot", page_icon=":material/work:", layout="wide")
 
@@ -155,7 +160,10 @@ def deadline_tag(f: dict) -> str:
 
 def card_html(i: int, r: dict) -> str:
     j, f = r["job"], r["facts"]
-    match = round(r["feats"]["fit"] * 100) if r["fit"] else None
+    # the model's own score for this resume and job; the percentile (how it
+    # ranks among all stored jobs) is a separate tag, not the "match"
+    match = round(r["fit"][4] * 100) if r["fit"] else None
+    top = max(1, round((1 - r["feats"]["fit"]) * 100)) if r["fit"] else None
     mcls = "m-none" if match is None else "m-high" if match >= 75 else "m-mid" if match >= 50 else "m-low"
     rating = f' · ★ {f["rating"]:.1f}' if f["rating"] else ""
     place = j["location"] + (f" (also {' / '.join(sorted(set(r['also_in'])))})" if r.get("also_in") else "")
@@ -165,7 +173,9 @@ def card_html(i: int, r: dict) -> str:
     tags = (f'<span class="jf-tag">{e(f["employment"])}</span>'
             f'<span class="jf-tag t-gray">{e(f["work_mode"])}</span>'
             + deadline_tag(f) + mark
-            + f'<span class="jf-tag t-gray">via {e(f["portal"])}</span>')
+            + (f'<span class="jf-tag t-violet">top {top}% of jobs for you</span>' if top and top <= 10 else "")
+            + f'<span class="jf-tag t-gray">via {e(f["portal"])}</span>'
+            + "".join(f'<span class="jf-tag t-gray">also on {e(site)}</span>' for site, _ in r.get("also_via", [])))
     items = [("📍 Location", place), ("💰 Stipend / salary", f["pay"]),
              ("📅 Apply by", nice_date(f["apply_by"]) if f["apply_by"] else NOT_STATED),
              ("🚀 Start", f["start"]), ("⏳ Duration", f["duration"]),
@@ -181,7 +191,7 @@ def card_html(i: int, r: dict) -> str:
     summary = f["summary"]
     body = (f'<div class="jf-summary">{e(summary)}</div>' if summary else
             '<div class="jf-note">The portal gave no description for this job. '
-            'Open the posting to read it (descriptions are fetched from the next collect on).</div>')
+            'Open the posting to read it before deciding.</div>')
     have = "".join(f'<span class="jf-tag t-green">{e(s)}</span>' for s in r["matched"][:8])
     miss = "".join(f'<span class="jf-tag t-red">{e(s)}</span>' for s in r["missing"][:8])
     portal_skills = "".join(f'<span class="jf-tag t-gray">{e(s)}</span>'
@@ -197,6 +207,9 @@ def card_html(i: int, r: dict) -> str:
     if r["scam_flags"] or r["scam"] >= 0.3:
         warn = (f'<div class="jf-warn">⚠️ Scam check {r["scam"]:.0%}. '
                 + e(" ".join(r["scam_flags"]) or "Read it carefully; never pay to apply.") + "</div>")
+    elif not f["has_description"] and PAID_COURSE.search(j["title"] or ""):
+        warn = ('<div class="jf-warn">⚠️ Check before applying: a "trainee / training program" with no '
+                'description is sometimes a paid course. Look up the company, and never pay a fee to get a job.</div>')
     head = (f'<div class="jf-head">{avatar(j["company"])}<div class="jf-titles">'
             f'<div class="jf-title">{i}. {e(j["title"])}</div>'
             f'<div class="jf-company"><b>{e(j["company"])}</b>{e(rating)}</div></div>'
@@ -221,8 +234,7 @@ def show_details(i: int, r: dict) -> None:
         with st.container(height=420):
             st.markdown(j["description"])            # markdown only: raw HTML is not rendered
     else:
-        st.info("The portal's search page gave no description for this job. Open the posting to read "
-                "it. From the next collect, JobFit fetches descriptions too (fetch_description).")
+        st.info("The portal gave no description for this job. Open the posting to read it before deciding.")
     st.subheader("Why it is ranked here")
     st.table([{"part": p, "value": round(v, 2), "weight × value": round(pts, 3)} for p, v, pts in r["why"]])
     srcs = {k[:-7]: v for k, v in f.items() if k.endswith("_source") and v}
@@ -425,8 +437,8 @@ def page_feed(profile) -> None:
         with_news = st.toggle("Include off-campus news drives",
                               help="Jobs found through third-party news posts. They have their own "
                                    "page, News drives, which shows the post next to the apply link.")
-        top = st.slider("Jobs to show", 10, 500, 50, 10,
-                        help="How many cards to draw. Filters above decide which jobs qualify.")
+        top = st.slider("Jobs to show", 10, 500, 200, 10,
+                        help="How many cards to draw at most. The filters above decide which jobs qualify.")
 
     st.markdown(f'<div class="jf-hero"><h2>Hi {e((profile.name or "there").split()[0])} 👋</h2>'
                 f'<p>Jobs ranked for you from {e(", ".join(profile.cities))}'
@@ -492,23 +504,29 @@ def page_feed(profile) -> None:
 def page_news(profile) -> None:
     with st.sidebar:
         st.subheader("Filters")
-        sort = st.selectbox("Sort by", ("Best for me", "Newest", "Best resume match", "Apply-by soonest"),
-                            key="news_sort", help="Best for me = your priorities (fit, location, "
-                                                  "freshness...) plus what it learned from your marks")
         posted = st.selectbox("Posted within", ("Any time", "3 days", "7 days", "14 days", "30 days"),
                               key="news_posted")
         tech_only = st.toggle("Only technical roles", value=True, key="news_tech")
         show_marked = st.toggle("Show jobs I skipped or applied to", key="news_marked")
-        top = st.slider("Drives to show", 10, 500, 100, 10, key="news_top",
-                        help="How many cards to draw. The filters above decide which drives qualify.")
+        show_old = st.toggle("Show drives older than 30 days", key="news_old",
+                             help="Drives that give no closing date are hidden after 30 days: most have "
+                                  "closed by then. Drives with a closing date stay until that date.")
+        top = st.slider("Drives to show", 10, 500, 200, 10, key="news_top",
+                        help="How many cards to draw at most. The filters decide which drives qualify.")
     st.markdown('<div class="jf-hero"><h2>Off-campus news drives</h2><p>Fresher and intern openings '
                 'found through third-party news sites. Where a post links to the company\'s own page, '
                 'that is the apply button; otherwise only the post is linked.</p></div>', unsafe_allow_html=True)
+    c1, c2 = st.columns([3, 1])
+    search = c1.text_input("Search drives", placeholder="Search title, company or city, e.g. amazon bengaluru",
+                           label_visibility="collapsed", icon=":material/search:", key="news_search")
+    sort = c2.selectbox("Sort by", ("Best for me", "Newest", "Best resume match", "Apply-by soonest"),
+                        key="news_sort", label_visibility="collapsed",
+                        help="Best for me = your priorities (fit, location, freshness...) plus your marks")
     conn = db()
     try:
         within = {"Any time": 0, "3 days": 3, "7 days": 7, "14 days": 14, "30 days": 30}[posted]
-        rows, _ = D.feed(conn, profile, show_marked=show_marked, tech_only=tech_only, sort=sort,
-                         posted_within=within, news="only")
+        rows, _ = D.feed(conn, profile, show_marked=show_marked, search=search, tech_only=tech_only, sort=sort,
+                         posted_within=within, news="only", stale_days=0 if show_old else 30)
     finally:
         conn.close()
     names = sorted({(r["job"].get("raw") or {}).get("news_site") or "a news site" for r in rows})
@@ -521,8 +539,9 @@ def page_news(profile) -> None:
         return
     direct = sum((r["job"].get("raw") or {}).get("official_link", True) for r in rows)
     st.caption(f"{len(rows)} drives match (sorted: {sort.lower()}), showing {min(top, len(rows))}: {direct} link "
-               f"to the company's own page, {len(rows) - direct} only to the news post. Drives for senior roles, "
-               "non-technical roles, outside India or already marked are left out by the filters.")
+               f"to the company's own page, {len(rows) - direct} only to the news post. Left out by the filters: "
+               "senior or non-technical roles, outside India, already marked"
+               + ("" if show_old else ", and drives over 30 days old with no closing date") + ".")
     for i, r in enumerate(rows[:top], 1):
         j, f, jid = r["job"], r["facts"], r["job"]["id"]
         site = urlparse(f.get("via") or "").netloc.removeprefix("www.") or "the news site"

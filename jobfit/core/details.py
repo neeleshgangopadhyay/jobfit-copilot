@@ -218,6 +218,10 @@ def qualification(job: dict) -> tuple[str, str]:
         word = m.group(1).strip().lower().replace("currently enrolled", "students")
         if word not in found:
             found.append(word)
+    # "2028 batch", "graduating in 2028", "2027 graduates"... -> one "batch 2027/2028"
+    years = sorted({y for f in found for y in re.findall(r"\b20\d\d\b", f)})
+    if years:
+        found = [f for f in found if not re.search(r"\b20\d\d\b", f)] + [f"batch {'/'.join(years)}"]
     if re.search(r"\bcgpa\b|\bgpa\b", text, re.I):
         found.append("CGPA cut-off")
     return (" · ".join(found[:5]), "description") if found else (NOT_STATED, "")

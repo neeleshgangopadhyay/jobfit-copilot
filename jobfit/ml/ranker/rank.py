@@ -64,7 +64,11 @@ def drop_near_duplicates(rows: list[dict]) -> list[dict]:
     for r in rows:
         key = near_dup_key(r["job"])
         if key in seen:
-            seen[key].setdefault("also_in", []).append(r["job"].get("location") or "")
+            raw = r["job"].get("raw") or {}
+            if raw.get("news_site"):                    # the same drive on another news site
+                seen[key].setdefault("also_via", []).append((raw["news_site"], raw.get("via") or ""))
+            else:
+                seen[key].setdefault("also_in", []).append(r["job"].get("location") or "")
             continue
         seen[key] = r
         out.append(r)
