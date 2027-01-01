@@ -5,6 +5,7 @@ an answer in the feed: fit 0.86 x weight 0.42 = 0.36 points, and so on.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from datetime import date, datetime
@@ -19,7 +20,7 @@ PRIORITY_OF = {"fit": "fit", "salary": "salary", "location": "location", "compan
 # fit models, best first (Day 4 results): use the best one that scored the job
 FIT_MODELS = ("rung3_bi_encoder", "rung4_cross_encoder", "rung2_gbdt", "rung1_logreg",
               "rung0_tfidf_cosine")
-DIRECT_BOARDS = ("greenhouse", "lever", "ashby", "workday")     # the employer's own careers site
+DIRECT_BOARDS = ("greenhouse", "lever", "ashby", "workday", "smartrecruiters")     # the employer's own careers site
 
 CITY_ALIASES = {"bengaluru": ("bengaluru", "bangalore", "ka, india"),
                 "delhi": ("delhi", "new delhi", "gurugram", "gurgaon", "noida", "ncr")}
@@ -110,8 +111,17 @@ def location_feature(job: dict, cities: list[str], remote_ok: bool) -> float:
 
 def company_feature(job: dict) -> float:
     """A posting on the employer's own careers board is a real opening at a
-    known company; a job-portal listing may be an agency or a reseller."""
-    return 1.0 if job.get("source", "").split(":")[0] in DIRECT_BOARDS else 0.5
+    known company; a job-portal listing may be an agency or a reseller.
+    A news-post job counts as the employer's own when the post links to the
+    company's page (that page is what you open); with only the post, it
+    counts like a portal listing."""
+    kind = job.get("source", "").split(":")[0]
+    if kind == "news":
+        raw = job.get("raw") or {}
+        if isinstance(raw, str):
+            raw = json.loads(raw or "{}")
+        return 1.0 if raw.get("official_link", True) else 0.5
+    return 1.0 if kind in DIRECT_BOARDS else 0.5
 
 
 def _when(job: dict) -> date | None:
@@ -161,6 +171,29 @@ def entry_ok(job: dict, experience_years: float) -> bool:
     Day 3's title check alone let "Agentic AI & Data Engineer, 3 to 8 years"
     through because its title has no seniority word."""
     return is_entry_level(job.get("title", "")) and min_years(job) <= experience_years + 1
+
+
+# Role filter. A job is "technical" when its TITLE names technical work and
+# no non-technical role. Non-technical wins, because the fit model matched
+# "Sales Intern (AI or ML background)" on its AI/ML words: the job is sales.
+_TECH = re.compile(
+    r"\b(ai|a\.i\.|ml|mlops|llm|genai|gen ai|generative|machine learning|deep learning|nlp|"
+    r"computer vision|data|analytics|analyst|scientist|science|research|python|java|"
+    r"software|developer|engineer|engineering|sde|programmer|backend|back end|full stack|"
+    r"fullstack|devops|cloud|fde|forward deployed|automation|technical|technology|"
+    r"artificial intelligence|robotics|quant|researcher|it|web|front ?end|mobile|android|ios|"
+    r"app|fpga|vlsi|embedded|firmware|iot|cyber|security|qa|testing|sql|annotation)\b", re.I)
+_NON_TECH = re.compile(
+    r"\b(sales|marketing|business development|bde|bdm|hr|human resources?|talent|recruit\w*|"
+    r"customer|client servic\w*|ui|ux|graphic|visual design|content|writer|copywrit\w*|"
+    r"finance|accounts?|accounting|operations|mis|admin\w*|legal|social media|seo|"
+    r"tele(?:calling|caller|sales)|counsel+or|product management|founder'?s office|data entry|"
+    r"animation|video edit\w*|creative)\b", re.I)
+
+
+def is_technical(title: str) -> bool:
+    t = title or ""
+    return bool(_TECH.search(t)) and not _NON_TECH.search(t)
 
 
 def near_dup_key(job: dict) -> tuple[str, str]:

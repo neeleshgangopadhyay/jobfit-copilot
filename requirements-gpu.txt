@@ -4,3 +4,6 @@
 # the Windows side keeps running on requirements.txt (numpy only).
 torch>=2.4              # fine-tuning on the RTX 5050 (CUDA build from PyPI)
 transformers>=4.45      # MiniLM bi-encoder and cross-encoder (tested with 5.27)
+
+# Day 7: the dashboard (python -m streamlit run jobfit/app/streamlit_app.py)
+streamlit>=1.50

@@ -19,6 +19,7 @@ comma-joined string ("fulltime, internship"), and pay is
 """
 from __future__ import annotations
 
+import inspect
 import math
 from typing import Any, Callable, Optional
 
@@ -92,6 +93,7 @@ def rows_to_jobs(rows: list[dict[str, Any]], site: str) -> list[Job]:
 def scrape_site(
     site: str, search_term: str, location: str, results_wanted: int = 20,
     hours_old: int = 168, scrape: Optional[Callable[..., Any]] = None,
+    fetch_description: bool = False,
 ) -> tuple[list[Job], Optional[str]]:
     """One portal, one search. Returns (jobs, error message or None).
 
@@ -111,6 +113,19 @@ def scrape_site(
         results_wanted=results_wanted, hours_old=hours_old,
         country_indeed="india", verbose=0,
     )
+    if fetch_description:
+        # Naukri's search results carry no description, skills or posting
+        # date: on the first real runs all 91 Naukri jobs had an empty
+        # description, so the fit model saw only their titles. JobSpy can open
+        # each job's own page (one more request per job). The option is
+        # called fetch_description since JobSpy 1.2; older versions had
+        # linkedin_fetch_description, which did it for LinkedIn only.
+        try:
+            params = inspect.signature(scrape).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "fetch_description" in params or any(p.kind is p.VAR_KEYWORD for p in params.values()):
+            kwargs["fetch_description"] = True
     if site == "google":
         # Google Jobs ignores search_term; it needs its own phrasing.
         kwargs["google_search_term"] = f"{search_term} jobs in {location}"

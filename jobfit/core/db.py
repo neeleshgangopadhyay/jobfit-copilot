@@ -16,6 +16,7 @@ Added on Day 2:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -121,20 +122,42 @@ _JOB_COLUMNS = (
 )
 
 
+# How long to wait for another program (collect, score, a second dashboard tab)
+# that is writing, before giving up with "database is locked". Python's default is 5 s.
+BUSY_TIMEOUT_S = 30
+
+_SCHEMA_NAMES = re.compile(r"CREATE\s+(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)
+
+
+def ensure_schema(conn: sqlite3.Connection, sql: str) -> bool:
+    """Create the tables/indexes in `sql` only if some are missing.
+
+    Running CREATE ... IF NOT EXISTS every time takes a write lock even when
+    nothing changes, so merely opening the dashboard would wait on (and block)
+    a collect run. Checking first keeps read-only pages read-only.
+    Returns True if it had to create something."""
+    want = set(_SCHEMA_NAMES.findall(sql))
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+    if want and want <= have:
+        return False
+    conn.executescript(sql)
+    return True
+
+
 class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path)
+        self.conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_S)
         self.conn.row_factory = sqlite3.Row          # rows behave like dicts
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(_SCHEMA)
-        self.conn.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
-            (str(SCHEMA_VERSION),),
-        )
-        self.conn.commit()
+        if ensure_schema(self.conn, _SCHEMA):
+            self.conn.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
+                (str(SCHEMA_VERSION),),
+            )
+            self.conn.commit()
 
     def close(self) -> None:
         self.conn.close()
@@ -303,8 +326,12 @@ class Database:
         stored by an older version) go too. Called only after a successful fetch."""
         with self.transaction() as conn:
             ids = [r[0] for r in conn.execute("SELECT id FROM notices WHERE page_url = ?", (page_url,))]
-            gone = [i for i in ids if i not in keep_ids]
-            conn.executemany("DELETE FROM notices WHERE id = ?", [(i,) for i in gone])
+            gone = [(i,) for i in ids if i not in keep_ids]
+            # rows that point at a notice go first (classifier results), or the
+            # foreign key refuses the delete. Your labels live in a CSV file and stay.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'notice_classes'").fetchone():
+                conn.executemany("DELETE FROM notice_classes WHERE notice_id = ?", gone)
+            conn.executemany("DELETE FROM notices WHERE id = ?", gone)
         return len(gone)
 
     def set_notice_pdf_text(self, notice_id: str, text: str) -> None:

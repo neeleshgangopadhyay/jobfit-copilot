@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+from ...core.db import ensure_schema
 from ...core.schema import utc_now_iso
 
 SQL = """
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS ranker_marks (
 
 
 def ensure(db) -> None:
-    db.conn.executescript(SQL)
+    ensure_schema(db.conn, SQL)         # no write lock when the tables exist
 
 
 def save_ranking(db, ranked: list[dict]) -> None:

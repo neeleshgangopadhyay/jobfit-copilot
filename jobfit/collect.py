@@ -16,7 +16,9 @@ successfully fewer than that many days ago.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -25,11 +27,12 @@ from . import config
 from .core.db import Database
 from .core.profile import load_profile
 from .core.schema import Job
-from .sources import (adzuna, ashby, greenhouse, jobspy_adapter, lever, notices,
-                      serpapi_google, unstop, workday)
+from .sources import (adzuna, ashby, greenhouse, jobspy_adapter, lever, news, notices,
+                      serpapi_google, smartrecruiters, unstop, workday)
 from .sources.http import FetchError
 
 QUOTA_ERRORS = (adzuna.QuotaExceeded, serpapi_google.QuotaExceeded)
+BLOCKED = re.compile(r"\b(406|429)\b|recaptcha|captcha|rate limit", re.I)
 
 
 def say(msg: str) -> None:
@@ -47,6 +50,23 @@ def ran_recently(db: Database, source: str, days: int) -> bool:
     if last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - last < timedelta(days=days)
+
+
+NEWS_STATE_KEY = "news_state"
+
+
+def _news_with_state(db: Database, nw: dict, known: set[str], progress=None) -> list[Job]:
+    """Run the news sites, remembering in the meta table which sites have
+    finished their backfill (so daily runs only read the newest pages)."""
+    row = db.conn.execute("SELECT value FROM meta WHERE key = ?", (NEWS_STATE_KEY,)).fetchone()
+    state = json.loads(row[0]) if row else {}
+    try:
+        return news.fetch(nw["sites"], known, cache_dir=config.CACHE_DIR / "news",
+                          delay=float(nw.get("delay_seconds", 2.0)), progress=progress, state=state)
+    finally:
+        with db.transaction() as conn:
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE "
+                         "SET value = excluded.value", (NEWS_STATE_KEY, json.dumps(state)))
 
 
 def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable[[], list[Job]]]]:
@@ -87,6 +107,19 @@ def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable
             delay=float(w.get("delay_seconds", 1.5)),
             cache_dir=config.CACHE_DIR / "workday", progress=progress)))
 
+    sr = sources.get("smartrecruiters", {})
+    if sr.get("enabled") and sr.get("boards"):
+        plans.append(("smartrecruiters", lambda: smartrecruiters.fetch(
+            sr["boards"], search_texts=tuple(sr.get("search_texts", ["intern"])),
+            pages=int(sr.get("pages", 3)), max_details=int(sr.get("max_details", 40)),
+            delay=float(sr.get("delay_seconds", 1.0)),
+            cache_dir=config.CACHE_DIR / "smartrecruiters", progress=progress)))
+
+    nw = sources.get("news", {})
+    if nw.get("enabled") and nw.get("sites"):
+        known = {r[0] for r in db.conn.execute("SELECT source_id FROM jobs WHERE source LIKE 'news:%'")}
+        plans.append(("news", lambda: _news_with_state(db, nw, known, progress)))
+
     g = sources.get("google_jobs", {})
     if g.get("enabled"):
         n = int(g.get("every_n_days", 2))
@@ -116,12 +149,22 @@ def _job_plans(db: Database, sources: dict, profile) -> list[tuple[str, Callable
                     for city in profile.cities:
                         found, err = jobspy_adapter.scrape_site(
                             site, kw, city, results_wanted=int(js.get("results_wanted", 20)),
-                            hours_old=int(js.get("hours_old", 168)))
+                            hours_old=int(js.get("hours_old", 168)),
+                            fetch_description=bool(js.get("fetch_description", True)))
                         progress(f"jobspy:{site} '{kw}' in {city}: {len(found)}"
                                  + (f"  (error: {err[:80]})" if err else ""))
                         jobs.extend(found)
                         if err:
                             errors.append(err)
+                            if BLOCKED.search(err):
+                                # the site wants a CAPTCHA: it is rate limiting us. We never
+                                # solve or dodge it; we stop asking and try again another day.
+                                progress(f"jobspy:{site} is rate limiting (CAPTCHA asked): its other "
+                                         "searches are skipped this run. Collect once a day.")
+                                break
+                    else:
+                        continue
+                    break
                 if errors and not jobs:
                     raise FetchError(f"every search failed; first error: {errors[0][:200]}")
                 return jobs
@@ -195,6 +238,10 @@ def run(dry_run: bool = False) -> int:
                 except FetchError as exc:
                     db.finish_run(run_id, error=str(exc))
                     say(f"[fail] {name:<16} {exc}")
+                    failures += 1
+                except Exception as exc:                # one page must never stop the run
+                    db.finish_run(run_id, error=f"{type(exc).__name__}: {exc}")
+                    say(f"[fail] {name:<16} unexpected {type(exc).__name__}: {exc}")
                     failures += 1
                 run_id = None
 

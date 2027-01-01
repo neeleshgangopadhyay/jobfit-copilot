@@ -1,0 +1,28 @@
+# Dashboard look and server settings (read by Streamlit when you start it
+# from the project folder). Light theme, indigo accent, larger text.
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2FF"
+textColor = "#0F172A"
+borderColor = "#E2E8F0"
+showWidgetBorder = true
+baseRadius = "0.7rem"
+baseFontSize = 17
+
+[server]
+# Only this laptop can open the dashboard. Without this line Streamlit
+# listened on every network address: the first run printed an
+# "External URL", i.e. anyone on the campus network could open your
+# feed, tracker and resume-based scores, and press its buttons.
+address = "127.0.0.1"   # IPv4 loopback: WSL forwards it to Windows
+headless = true              # do not try to open a browser inside Ubuntu
+fileWatcherType = "none"     # watching files on /mnt/c is slow in WSL
+maxUploadSize = 5            # MB: enough for a resume
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"      # hide the "Deploy" button: this app is never published

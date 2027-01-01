@@ -1,6 +1,7 @@
 # Secrets and personal data: never committed
 .env
 config/profile.json
+config/profile.json.bak
 data/
 
 # Python
@@ -15,3 +16,4 @@ venv/
 .idea/
 Thumbs.db
 .DS_Store
+config/sources.json.bak

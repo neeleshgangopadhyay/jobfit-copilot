@@ -3,6 +3,7 @@
     python -m jobfit.ml.ranker.rank                # top 20, India, entry level
     python -m jobfit.ml.ranker.rank --top 40 --all --any-level
     python -m jobfit.ml.ranker.rank --show-marked  # also jobs you skipped or applied to
+    python -m jobfit.ml.ranker.rank --tech-only    # only AI/ML, data and software roles
 
 Needs the fit scores (python -m jobfit.ml.fit.score, best: --model
 rung3_bi_encoder in Ubuntu) and, if available, the scam scores
@@ -24,7 +25,8 @@ from ...core.db import Database
 from ...core.profile import load_profile, read_resume_text
 from ..fit.score import in_india, one_copy_per_group
 from . import store
-from .features import FEATURES, FIT_MODELS, entry_ok, job_features, load_scores, near_dup_key
+from .features import (FEATURES, FIT_MODELS, entry_ok, is_technical, job_features, load_scores,
+                       near_dup_key)
 from .model import LearnedRanker, blend, prior_score, vector, weights
 from .skillgap import SOFT, skill_gaps
 
@@ -70,7 +72,7 @@ def drop_near_duplicates(rows: list[dict]) -> list[dict]:
 
 
 def feed(db: Database, profile, india_only: bool = True, any_level: bool = False,
-         show_marked: bool = False) -> tuple[list[dict], LearnedRanker, dict]:
+         show_marked: bool = False, tech_only: bool = False) -> tuple[list[dict], LearnedRanker, dict]:
     fit, scam, counts = load_scores(db)
     marks = store.marks(db)
     mark_of = {m["job_id"]: m["action"] for m in marks}
@@ -79,7 +81,8 @@ def feed(db: Database, profile, india_only: bool = True, any_level: bool = False
             if not profile.is_blocked(j.get("company") or "")
             and (not india_only or in_india(j, profile.cities))
             and (any_level or entry_ok(j, exp))
-            and (show_marked or mark_of.get(j["id"]) not in ("skip", "applied"))]
+            and (show_marked or mark_of.get(j["id"]) not in ("skip", "applied"))
+            and (not tech_only or is_technical(j.get("title", "")))]
     rows, learner = rank_jobs(jobs, profile, fit, scam, marks)
     for r in rows:
         r["mark"] = mark_of.get(r["job"]["id"])
@@ -95,6 +98,8 @@ def main(argv=None) -> None:
     ap.add_argument("--all", action="store_true", help="every location, not only India")
     ap.add_argument("--any-level", action="store_true", help="also senior roles")
     ap.add_argument("--show-marked", action="store_true", help="also jobs you skipped or applied to")
+    ap.add_argument("--tech-only", action="store_true",
+                    help="only technical roles (AI/ML, data, software); hides sales, HR, design...")
     args = ap.parse_args(argv)
 
     profile_path = config.CONFIG_DIR / "profile.json"
@@ -102,7 +107,8 @@ def main(argv=None) -> None:
         raise SystemExit(f"{profile_path} not found: the ranker needs your priorities and cities.")
     profile = load_profile(profile_path)
     db = Database(config.DB_PATH)
-    rows, learner, info = feed(db, profile, not args.all, args.any_level, args.show_marked)
+    rows, learner, info = feed(db, profile, not args.all, args.any_level, args.show_marked,
+                              args.tech_only)
     store.save_ranking(db, rows)
 
     w = weights(profile.priorities)
