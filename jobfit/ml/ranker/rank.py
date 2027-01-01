@@ -24,16 +24,20 @@ from ... import config
 from ...core.db import Database
 from ...core.profile import load_profile, read_resume_text
 from ..fit.score import in_india, one_copy_per_group
+from . import blend as B
 from . import store
 from .features import (FEATURES, FIT_MODELS, entry_ok, is_technical, job_features, load_scores,
                        near_dup_key)
-from .model import LearnedRanker, blend, prior_score, vector, weights
+from .model import LearnedRanker, blend, prior_score, scam_multiplier, vector, weights
 from .skillgap import SOFT, skill_gaps
 
 
 def rank_jobs(jobs: list[dict], profile, fit: dict, scam: dict, marks: list[dict],
-              today: date | None = None) -> tuple[list[dict], LearnedRanker]:
-    """Score every job; returns them best first, plus the learner used."""
+              today: date | None = None, blend_model: "B.Blend | None" = None,
+              pct: dict | None = None) -> tuple[list[dict], LearnedRanker]:
+    """Score every job; returns them best first, plus the learner used.
+    With blend_model (learned from your relevance grades, see blend.py) the
+    prior is its probability instead of the priority-slider sum."""
     today = today or date.today()
     w = weights(profile.priorities)
     learner = LearnedRanker()
@@ -45,7 +49,15 @@ def rank_jobs(jobs: list[dict], profile, fit: dict, scam: dict, marks: list[dict
         feats = job_features(job, fit, profile, today)
         s = scam.get(job["id"], (0.0, False, "[]"))
         rules = json.loads(s[2] or "[]")
-        prior, parts = prior_score(feats, w, s[0], flagged=s[1] or bool(rules))
+        flagged = s[1] or bool(rules)
+        if blend_model is not None:
+            x = B.inputs(job, feats, pct or {})
+            row = [x[k] for k in B.INPUTS]
+            prior = float(blend_model.proba([row])[0]) * scam_multiplier(s[0], flagged)
+            parts = blend_model.parts(row)
+            feats = feats | x                          # "fit" stays the best model's percentile (cards, sort)
+        else:
+            prior, parts = prior_score(feats, w, s[0], flagged=flagged)
         rows.append({"job": job, "feats": feats, "parts": parts, "prior": prior,
                      "x": vector(feats, s[0]), "scam": s[0], "scam_flagged": s[1],
                      "scam_flags": rules, "fit": fit.get(job["id"])})
@@ -76,8 +88,13 @@ def drop_near_duplicates(rows: list[dict]) -> list[dict]:
 
 
 def feed(db: Database, profile, india_only: bool = True, any_level: bool = False,
-         show_marked: bool = False, tech_only: bool = False) -> tuple[list[dict], LearnedRanker, dict]:
+         show_marked: bool = False, tech_only: bool = False,
+         use_blend: bool = True) -> tuple[list[dict], LearnedRanker, dict]:
+    """use_blend: rank with the blend learned from your grades when it exists
+    (python -m jobfit.ml.ranker.relevance --learn); False = priority sliders."""
     fit, scam, counts = load_scores(db)
+    blend_model = B.load() if use_blend else None
+    pct = B.percentile_maps(db) if blend_model is not None else None
     marks = store.marks(db)
     mark_of = {m["job_id"]: m["action"] for m in marks}
     exp = profile.experience_years or 0.0
@@ -87,12 +104,13 @@ def feed(db: Database, profile, india_only: bool = True, any_level: bool = False
             and (any_level or entry_ok(j, exp))
             and (show_marked or mark_of.get(j["id"]) not in ("skip", "applied"))
             and (not tech_only or is_technical(j.get("title", "")))]
-    rows, learner = rank_jobs(jobs, profile, fit, scam, marks)
+    rows, learner = rank_jobs(jobs, profile, fit, scam, marks, blend_model=blend_model, pct=pct)
     for r in rows:
         r["mark"] = mark_of.get(r["job"]["id"])
     rows = drop_near_duplicates(one_copy_per_group(db, rows))
     info = {"counts": counts, "jobs": len(jobs), "marks": len(marks),
-            "no_fit": sum(1 for j in jobs if j["id"] not in fit)}
+            "no_fit": sum(1 for j in jobs if j["id"] not in fit),
+            "blend": "learned from your grades" if blend_model is not None else "priority sliders"}
     return rows, learner, info
 
 
@@ -118,7 +136,8 @@ def main(argv=None) -> None:
     w = weights(profile.priorities)
     best = next((m for m in FIT_MODELS if m in info["counts"]), None)
     print(f"Ranked {len(rows)} jobs (of {info['jobs']} after filters). Fit from {best or 'nothing yet'}; "
-          f"weights " + ", ".join(f"{f} {w[f]:.2f}" for f in FEATURES))
+          + (f"score {info['blend']}" if info["blend"] != "priority sliders"
+             else "weights " + ", ".join(f"{f} {w[f]:.2f}" for f in FEATURES)))
     if info["no_fit"]:
         print(f"  note: {info['no_fit']} jobs have no fit score yet (counted as a low fit, 0.25). "
               "Rerun python -m jobfit.ml.fit.score after each collect.")

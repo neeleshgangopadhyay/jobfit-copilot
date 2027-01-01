@@ -189,10 +189,21 @@ _SITE_LINE = re.compile(r"((?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|
 # The news site's own note that a drive is over ("This drive has closed —
 # applications are no longer accepted"). Such drives are hidden like drives
 # whose last date has passed.
+# Wording seen on real posts (graded 1 Jan 2027): "Honeywell Internship 2027 is
+# closed", "now show 'This job is no longer available'", "Baxter has since
+# removed the listing", "Zebra has taken the listing down", "were closed by
+# 30 December 2026", and "Gurgaon, Bangalore — Closed" in the location.
+# Not matched on purpose: "The SDE I Intern listings for 2027 graduates have
+# closed" (that Amazon post has other roles still open).
 _CLOSED = re.compile(r"\bthis (?:drive|job|opening|internship|hiring) (?:has|is) (?:now )?(?:been )?closed\b|"
                      r"\bapplications? (?:are|is) no longer (?:being )?accepted\b|"
                      r"\bno longer accepting applications\b|"
-                     r"\b(?:registrations?|applications?) (?:are |is |has |have )?(?:now )?closed\b", re.I)
+                     r"\b(?:registrations?|applications?) (?:are |is |has |have )?(?:now )?closed\b|"
+                     r"\b(?:internships?|drives?|apprenticeships?|recruitment|hiring|jobs?|openings?|programm?e?s?|"
+                     r"roles?|requisitions?)(?: 20\d\d)? (?:is|are|was|were|has been|have been) (?:now )?closed\b|"
+                     r"\bno longer available\b|\b(?:was|were) closed by\b|"
+                     r"\b(?:has|have) (?:since )?(?:removed|taken down) the (?:\w+ ){0,2}(?:listings?|pages?|jobs?)\b|"
+                     r"\btaken the listing down\b|[—–]\s*closed\b", re.I)
 
 
 def post_closed(text: str) -> bool:

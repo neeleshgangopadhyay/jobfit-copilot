@@ -23,7 +23,7 @@ from ..ml.fit.skills import extract_skills
 from ..ml.notices.labels import CLASSES, FOR_STUDENTS
 from ..ml.ranker import rank as R
 from ..ml.ranker import store
-from ..ml.ranker.features import FEATURES, near_dup_key
+from ..ml.ranker.features import near_dup_key
 from ..ml.ranker.model import evaluate, weights
 from ..ml.ranker.skillgap import SOFT, skill_gaps
 from ..sources.news import clean_post_text, post_closed
@@ -131,11 +131,13 @@ def feed(db: Database, profile, india_only=True, any_level=False, show_marked=Fa
         if is_news(r["job"]):                           # posts stored before the cleaner existed
             raw = r["job"].get("raw") or {}
             text = r["job"].get("description") or ""
-            r["closed_post"] = bool(raw.get("closed")) or post_closed(text)   # "This drive has closed"
+            # "This drive has closed", "Internship 2027 is closed", "Bangalore — Closed"
+            r["closed_post"] = bool(raw.get("closed")) or post_closed(f"{text}\n{r['job'].get('location') or ''}")
             r["job"] = dict(r["job"], description=clean_post_text(text, raw.get("post_title") or ""))
     w = weights(profile.priorities)
     for r in rows:
-        r["why"] = [(f, r["feats"][f], r["parts"][f]) for f in FEATURES]   # feature, value, points
+        # feature, value, points: the slider features, or the learned blend's inputs
+        r["why"] = [(f, r["feats"][f], r["parts"][f]) for f in r["parts"]]
         f = r["fit"]
         r["matched"] = json.loads(f[2] or "[]") if f else []
         r["missing"] = [m for m in json.loads(f[3] or "[]") if m not in SOFT] if f else []
