@@ -34,6 +34,7 @@ from jobfit.core.db import Database  # noqa: E402
 from jobfit.core.details import NOT_STATED  # noqa: E402
 from jobfit.core.profile import PRIORITY_KEYS, load_profile  # noqa: E402
 from jobfit.core.schema import JOB_TYPES  # noqa: E402
+from jobfit.ml.ranker import blend as B  # noqa: E402
 from jobfit.sources import companies as C  # noqa: E402
 
 PROFILE = config.CONFIG_DIR / "profile.json"
@@ -299,6 +300,11 @@ def page_setup() -> None:
         pay = c1.number_input("Minimum stipend / salary (₹)", 0, 10_000_000, int(cur.get("salary_min") or 0), 1000)
         period = c2.selectbox("per", ("month", "year"), index=0 if cur.get("salary_period", "month") == "month" else 1)
         st.markdown("**How much each thing matters** (0 = ignore, 10 = most important)")
+        learned = B.deployed_info()
+        if learned is not None:
+            st.caption(f"Right now the ranking is learned from your {learned.get('n', '')} graded jobs, so these "
+                       "sliders are not used. They come back if the learned ranking is removed "
+                       "(delete data/models/ranker/blend.json).")
         pr = cur.get("priorities", {})
         cols = st.columns(len(PRIORITY_KEYS))
         priorities = {k: c.slider(k.title(), 0, 10, int(pr.get(k, 0)), help=PRIORITY_HELP[k])
@@ -466,10 +472,15 @@ def page_feed(profile) -> None:
     if info["no_fit"]:
         st.info(f"{info['no_fit']} jobs have no resume match yet. Setup → step 3 scores them.",
                 icon=":material/info:")
+    learned = B.deployed_info()
+    if learned is not None:
+        st.caption(f"\"Best for me\" is learned from your {learned.get('n', '')} graded jobs "
+                   f"(cross-validated AUC {learned.get('cv_auc', 0):.2f}; the priority sliders are not used). "
+                   "Your Save / Skip / Applied marks refine it further.")
     if info["learner_share"]:
         st.success(f"Learning from your {info['n_marks']} marks ({info['learner_share']:.0%} of the ranking).",
                    icon=":material/school:")
-    else:
+    elif learned is None:
         st.caption(f"{info['marks']} marks so far. The ranking starts learning your taste after "
                    "5 Save/Applied and 5 Skip.")
     if not rows:

@@ -39,7 +39,9 @@ graded 0 for being closed would otherwise count against every fit model.
 
 --learn fits the "Best for me" score on the open graded jobs (blend.py) and
 reports it with cross-validation: each job is scored by a model trained
-without its grade, so the numbers are not flattered by memorising.
+without its grade, so the numbers are not flattered by memorising. Two
+versions are reported, free weights and preferences >= 0; the second one is
+deployed (see blend.py for why), so the table shows what the constraint costs.
 """
 from __future__ import annotations
 
@@ -70,6 +72,7 @@ REPORT_DIR = config.DATA_DIR / "eval"
 FIELDS = ["job_id", "grade", "title", "company", "source", "labelled_at"]
 GRADES = {"2": "I would apply", "1": "maybe / worth a look", "0": "not for me"}
 K = 10
+LEARNED = "Learned blend, preferences >= 0 (5-fold CV, 10 repeats)"
 
 
 # ------------------------------------------------------------ candidates
@@ -352,30 +355,37 @@ def learn(rows: list[dict], pct: dict, labels: list[dict], open_ids: set[str], h
     ids = [r["job_id"] for r in graded]
     g = np.array([int(r["grade"]) for r in graded])
     X = np.array([[B.inputs(by_id[j]["job"], by_id[j]["feats"], pct)[k] for k in B.INPUTS] for j in ids])
-    oof = B.cross_val_scores(X, g)
-    table = {"Learned blend (5-fold CV, 10 repeats)": metrics(list(oof), list(g)) | {"ci": bootstrap(list(oof), list(g))}}
+    oof = B.cross_val_scores(X, g, nonneg=B.NONNEG_IDX)
+    free = B.cross_val_scores(X, g)
+    table = {LEARNED: metrics(list(oof), list(g)) | {"ci": bootstrap(list(oof), list(g))},
+             "Learned blend, free weights (CV)": metrics(list(free), list(g)) | {"ci": bootstrap(list(free), list(g))}}
     for m, s in how.items():
         if all(j in s for j in ids):
             sc = [s[j] for j in ids]
             table[m] = metrics(sc, list(g)) | {"ci": bootstrap(sc, list(g))}
     single = {k: auc(list(X[:, i]), list(g)) for i, k in enumerate(B.INPUTS)}
     y, sw = (g >= 1).astype(float), np.where(g == 2, 2.0, 1.0)
-    model = B.Blend().fit(X, y, sw)
+    model = B.Blend(nonneg=B.NONNEG_IDX).fit(X, y, sw)
+    unconstrained = B.Blend().fit(X, y, sw)
     res = {"n": len(ids), "relevant": int((g >= 1).sum()), "apply": int((g == 2).sum()), "table": table,
            "random": random_baseline(list(g)), "skipped": {}, "k": K, "single_auc": single,
-           "weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in model.w)))}
+           "weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in model.w))),
+           "free_weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in unconstrained.w)))}
     return res, model
 
 
 def learn_report(res: dict) -> str:
     text = report(res, "Learning \"Best for me\" from my grades (open jobs only)")
     lines = ["", "Each input on its own (AUC; 0.50 = no signal, below 0.50 = points the wrong way):", "",
-             "| Input | AUC alone | Learned weight (standardised) |", "|---|---|---|"]
+             "| Input | AUC alone | Weight, deployed (preferences >= 0) | Weight, free |", "|---|---|---|---|"]
     for k in B.INPUTS:
-        lines.append(f"| {k} | {_fmt(res['single_auc'][k])} | {res['weights'][k]:+.3f} |")
-    lines += ["", "A positive weight raises a job, a negative one lowers it. The weights come from "
-              "the model trained on all these jobs; the table above scores each job with a model "
-              "that never saw its grade."]
+        lines.append(f"| {k}{' (>= 0)' if k in B.NONNEG else ''} | {_fmt(res['single_auc'][k])} | "
+                     f"{res['weights'][k]:+.3f} | {res['free_weights'][k]:+.3f} |")
+    lines += ["", "A positive weight raises a job, a negative one lowers it (standardised inputs). "
+              "The weights come from the models trained on all these jobs; the table above scores "
+              "each job with a model that never saw its grade. Salary, location, company and "
+              "freshness are kept >= 0: with this few grades a negative weight there reflects "
+              "which jobs happened to be graded, not a real dislike of your own cities or of pay."]
     return text + "\n".join(lines) + "\n"
 
 
@@ -442,7 +452,7 @@ def main(argv=None) -> None:
             res, model = learn(rows, pct, labels, open_ids, how)
             text = learn_report(res)
             t = res["table"]
-            ours, sliders = t["Learned blend (5-fold CV, 10 repeats)"], t["Best for me (priority sliders)"]
+            ours, sliders = t[LEARNED], t["Best for me (priority sliders)"]
             better = ours["auc"] > sliders["auc"] and ours["ndcg_at_k"] >= sliders["ndcg_at_k"]
             if better:
                 B.save(model, {"trained": time.strftime("%Y-%m-%d %H:%M"), "n": res["n"],

@@ -17,6 +17,16 @@ standardised:
 Target: grade >= 1 ("maybe" or "apply"); "apply" counts twice (weight 2),
 so the ranking prefers the jobs you would really apply to.
 
+Preference inputs never count AGAINST a job (NONNEG): salary, location,
+company and freshness may get weight >= 0 only. Unconstrained, the first fit
+on 75 open graded jobs (1 Jan 2027) gave salary -0.70, company -0.59,
+freshness -0.53, location -0.41: in that sample the big-company Bengaluru
+news drives happened to be generic support/QA roles, so "in my city, on a
+company board, paying well, new" looked bad. That is confounding, not taste;
+a ranker that pushes down your own cities is not what anyone wants. The
+constraint is solved exactly (active set: fit, pin negative weights to 0,
+refit, release a pinned input when its gradient says it would help).
+
 Why so simple: ~100 grades. A model with 8 weights and a strong penalty can
 be checked honestly with cross-validation; anything bigger would memorise.
 The score it gives is a probability, and each input's contribution
@@ -36,6 +46,8 @@ BLEND_FILE = config.DATA_DIR / "models" / "ranker" / "blend.json"
 MODEL_OF = {"fit_tfidf": "rung0_tfidf_cosine", "fit_bi": "rung3_bi_encoder", "fit_cross": "rung4_cross_encoder"}
 INPUTS = ("fit_tfidf", "fit_bi", "fit_cross", "salary", "location", "company", "freshness", "technical")
 FIT_INPUTS = ("fit_tfidf", "fit_bi", "fit_cross")
+NONNEG = ("salary", "location", "company", "freshness")
+NONNEG_IDX = tuple(INPUTS.index(k) for k in NONNEG)
 
 
 def percentile_maps(db) -> dict[str, dict[str, float]]:
@@ -63,11 +75,26 @@ def fit_ensemble(x: dict[str, float]) -> float:
     return sum(x[k] for k in FIT_INPUTS) / len(FIT_INPUTS)
 
 
-class Blend:
-    """Standardised logistic regression; weights readable per input."""
+def _newton(Z: np.ndarray, y: np.ndarray, sw: np.ndarray, pen: np.ndarray) -> np.ndarray:
+    """Penalised logistic regression by Newton's method (converges in a few steps)."""
+    beta = np.zeros(Z.shape[1])
+    for _ in range(50):
+        p = 1 / (1 + np.exp(-np.clip(Z @ beta, -30, 30)))
+        grad = Z.T @ (sw * (p - y)) + pen * beta
+        H = (Z * (sw * p * (1 - p))[:, None]).T @ Z + np.diag(pen) + 1e-9 * np.eye(len(beta))
+        step = np.linalg.solve(H, grad)
+        beta -= step
+        if np.abs(step).max() < 1e-8:
+            break
+    return beta
 
-    def __init__(self, l2: float = 1.0) -> None:
-        self.l2 = l2
+
+class Blend:
+    """Standardised logistic regression; weights readable per input.
+    nonneg: column indices whose weight must stay >= 0."""
+
+    def __init__(self, l2: float = 1.0, nonneg: tuple[int, ...] = ()) -> None:
+        self.l2, self.nonneg = l2, tuple(nonneg)
         self.mean = self.std = self.w = None
         self.b = 0.0
 
@@ -78,17 +105,25 @@ class Blend:
         self.std = X.std(axis=0)
         self.std[self.std < 1e-9] = 1.0                 # a constant input: weight stays ~0
         Z = np.hstack([(X - self.mean) / self.std, np.ones((len(X), 1))])
-        beta = np.zeros(Z.shape[1])
-        pen = np.full(Z.shape[1], self.l2)
-        pen[-1] = 0.0                                   # the intercept is not penalised
-        for _ in range(50):                             # Newton's method: converges in a few steps
+        d = X.shape[1]
+        pinned: set[int] = set()                        # constrained inputs held at weight 0
+        for _ in range(2 * d + 2):                      # active set: at most a few rounds
+            free = [j for j in range(d) if j not in pinned] + [d]
+            pen = np.full(len(free), self.l2)
+            pen[-1] = 0.0                               # the intercept is not penalised
+            beta = np.zeros(d + 1)
+            beta[free] = _newton(Z[:, free], y, sw, pen)
+            negative = [j for j in self.nonneg if j not in pinned and beta[j] < 0]
+            if negative:
+                pinned.update(negative)
+                continue
+            # KKT: release a pinned input if raising its weight would lower the loss
             p = 1 / (1 + np.exp(-np.clip(Z @ beta, -30, 30)))
-            grad = Z.T @ (sw * (p - y)) + pen * beta
-            H = (Z * (sw * p * (1 - p))[:, None]).T @ Z + np.diag(pen) + 1e-9 * np.eye(len(beta))
-            step = np.linalg.solve(H, grad)
-            beta -= step
-            if np.abs(step).max() < 1e-8:
+            grad = Z.T @ (sw * (p - y))
+            release = [j for j in pinned if grad[j] < -1e-6]
+            if not release:
                 break
+            pinned.difference_update(release)
         self.w, self.b = beta[:-1], float(beta[-1])
         return self
 
@@ -102,14 +137,14 @@ class Blend:
         return {name: round(float(v), 3) for name, v in zip(INPUTS, self.w * z)}
 
     def to_dict(self) -> dict:
-        return {"inputs": list(INPUTS), "l2": self.l2, "mean": self.mean.tolist(), "std": self.std.tolist(),
-                "w": self.w.tolist(), "b": self.b}
+        return {"inputs": list(INPUTS), "l2": self.l2, "nonneg": list(self.nonneg), "mean": self.mean.tolist(),
+                "std": self.std.tolist(), "w": self.w.tolist(), "b": self.b}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Blend":
         if d.get("inputs") != list(INPUTS):
             raise ValueError("blend.json was trained on other inputs: run --learn again")
-        m = cls(d["l2"])
+        m = cls(d["l2"], tuple(d.get("nonneg", ())))
         m.mean, m.std, m.w, m.b = (np.array(d["mean"]), np.array(d["std"]), np.array(d["w"]), d["b"])
         return m
 
@@ -130,8 +165,16 @@ def load(path: Path | None = None) -> Blend | None:
         return None                                     # an old or broken file: fall back to the sliders
 
 
+def deployed_info(path: Path | None = None) -> dict | None:
+    """What the dashboard says about the deployed blend (trained when, on how many jobs)."""
+    path = path or BLEND_FILE
+    if load(path) is None:
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("info", {})
+
+
 def cross_val_scores(X: np.ndarray, grades: np.ndarray, folds: int = 5, repeats: int = 10,
-                     l2: float = 1.0, seed: int = 0) -> np.ndarray:
+                     l2: float = 1.0, seed: int = 0, nonneg: tuple[int, ...] = ()) -> np.ndarray:
     """Out-of-fold scores: each job is scored by a model that never saw its
     grade. Stratified by grade, repeated with different splits and averaged
     (ranks are what matter, so averaging probabilities is fine)."""
@@ -147,5 +190,5 @@ def cross_val_scores(X: np.ndarray, grades: np.ndarray, folds: int = 5, repeats:
         for k in range(folds):
             tr, te = fold != k, fold == k
             if te.any() and len(np.unique(y[tr])) == 2:
-                total[te] += Blend(l2).fit(X[tr], y[tr], sw[tr]).proba(X[te])
+                total[te] += Blend(l2, nonneg).fit(X[tr], y[tr], sw[tr]).proba(X[te])
     return total / repeats

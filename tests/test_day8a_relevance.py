@@ -199,7 +199,8 @@ def test_learn_deploys_a_better_blend_and_the_feed_uses_it(project):
     V.main(["--learn"])
     assert B.BLEND_FILE.exists()
     text = (V.REPORT_DIR / "blend.md").read_text(encoding="utf-8")
-    assert "DEPLOYED" in text and "Learned blend (5-fold CV" in text and "| fit_bi |" in text
+    assert "DEPLOYED" in text and V.LEARNED in text and "| fit_bi |" in text
+    assert "Learned blend, free weights (CV)" in text and "| salary (>= 0) |" in text
     db = Database(config.DB_PATH)
     profile = load_profile(config.CONFIG_DIR / "profile.json")
     rows, _, info = R.feed(db, profile, show_marked=True)
@@ -220,3 +221,47 @@ def test_open_only_view_drops_closed_drives(project):
     assert V.is_open(job)
     assert not V.is_open(dict(job, description="Acme Internship 2027 is closed."))
     assert not V.is_open(dict(job, description="Last date to apply: 1 January 2020"))
+
+
+# ------------------------------------------------------ Day 8: constraint
+def test_preference_weights_never_go_negative():
+    rng = np.random.default_rng(1)
+    X = rng.random((200, len(B.INPUTS)))
+    # relevance follows fit_tfidf and goes AGAINST salary and location (confounded sample)
+    z = 3 * X[:, 0] - 1.5 * X[:, 3] - 1.5 * X[:, 4]
+    g = np.where(z > 0.6, 2, np.where(z > 0.1, 1, 0))
+    y, sw = (g >= 1).astype(float), np.where(g == 2, 2.0, 1.0)
+    free = B.Blend().fit(X, y, sw)
+    held = B.Blend(nonneg=B.NONNEG_IDX).fit(X, y, sw)
+    assert free.w[3] < 0 and free.w[4] < 0                              # unconstrained: pushed down
+    assert all(held.w[j] >= 0 for j in B.NONNEG_IDX)                    # constrained: never against a job
+    assert held.w[0] > 0
+
+
+def test_constraint_changes_nothing_when_preferences_help():
+    rng = np.random.default_rng(2)
+    X = rng.random((200, len(B.INPUTS)))
+    z = 2 * X[:, 0] + 1.0 * X[:, 4]                                      # location really helps
+    g = np.where(z > 1.6, 2, np.where(z > 1.0, 1, 0))
+    y, sw = (g >= 1).astype(float), np.where(g == 2, 2.0, 1.0)
+    free = B.Blend().fit(X, y, sw)
+    held = B.Blend(nonneg=B.NONNEG_IDX).fit(X, y, sw)
+    if all(free.w[j] >= 0 for j in B.NONNEG_IDX):
+        assert np.allclose(free.w, held.w, atol=1e-6)
+    assert held.w[4] > 0
+
+
+def test_old_blend_file_without_constraint_still_loads(tmp_path):
+    m = B.Blend().fit(np.random.default_rng(3).random((40, len(B.INPUTS))), np.r_[np.ones(20), np.zeros(20)])
+    d = m.to_dict()
+    d.pop("nonneg")
+    (tmp_path / "b.json").write_text(json.dumps(d), encoding="utf-8")
+    assert B.load(tmp_path / "b.json") is not None
+
+
+def test_deployed_info(tmp_path):
+    assert B.deployed_info(tmp_path / "none.json") is None
+    m = B.Blend(nonneg=B.NONNEG_IDX).fit(np.random.default_rng(4).random((40, len(B.INPUTS))),
+                                          np.r_[np.ones(20), np.zeros(20)])
+    B.save(m, {"n": 75, "trained": "2027-01-02 10:00"}, tmp_path / "b.json")
+    assert B.deployed_info(tmp_path / "b.json")["n"] == 75
