@@ -1,0 +1,61 @@
+# Runs on every push to main and every pull request, on GitHub's machines.
+# Three jobs:
+#   1. numpy only   the same packages as the Windows laptop: torch, streamlit
+#                   and FastAPI tests skip, everything else must pass
+#   2. with FastAPI the API tests run too
+#   3. docker       the image builds, starts, and answers /health
+# No secrets are used: every test works on made-up data in temporary folders,
+# and nothing is published.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests-numpy-only:
+    name: Tests (numpy only, like Windows)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  tests-api:
+    name: Tests with FastAPI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-api.txt "httpx>=0.27"
+      - run: python -m pytest -q
+
+  docker:
+    name: Docker image builds and answers /health
+    runs-on: ubuntu-latest
+    needs: tests-api
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t jobfit-api .
+      - name: Start the container and call /health
+        run: |
+          mkdir -p data config
+          docker run -d --name api -p 127.0.0.1:8000:8000 \
+            -v "$PWD/data:/app/data" -v "$PWD/config:/app/config:ro" jobfit-api
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then echo; exit 0; fi
+            sleep 1
+          done
+          docker logs api
+          exit 1

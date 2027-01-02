@@ -1,0 +1,16 @@
+# Nothing private goes into the image: your jobs, grades, models, resume,
+# profile and API keys stay on your machine and are mounted at run time.
+.git
+.github
+.env
+.env.*
+data/
+config/profile.json
+config/*.bak
+tests/
+.streamlit/
+**/__pycache__
+**/*.pyc
+.pytest_cache/
+.venv/
+*.zip

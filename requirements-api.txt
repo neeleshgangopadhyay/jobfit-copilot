@@ -1,0 +1,7 @@
+# Day 8: only what the API needs, for the Docker image (python -m jobfit.api.server).
+# No torch, transformers or streamlit: the API scores with the classical fit
+# models and reads the ranking the dashboard uses, so the image stays small.
+numpy>=2.0              # fit models, TF-IDF, the ranker
+pypdf>=4                # a PDF resume
+fastapi>=0.115
+uvicorn>=0.30
