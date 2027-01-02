@@ -7,3 +7,8 @@ transformers>=4.45      # MiniLM bi-encoder and cross-encoder (tested with 5.27)
 
 # Day 7: the dashboard (python -m streamlit run jobfit/app/streamlit_app.py)
 streamlit>=1.50
+
+# Day 8: the local API (python -m jobfit.api.server -> http://127.0.0.1:8000/docs)
+fastapi>=0.115
+uvicorn>=0.30
+httpx>=0.27             # only for the API tests (FastAPI's TestClient)
