@@ -1,0 +1,1 @@
+"""The small AI layer: tailored resume lines for one job, checked against your resume."""

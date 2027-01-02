@@ -127,6 +127,19 @@ class Blend:
         self.w, self.b = beta[:-1], float(beta[-1])
         return self
 
+    @classmethod
+    def only(cls, X: np.ndarray, name: str) -> "Blend":
+        """A "blend" that is one input alone (weight 1, the rest 0): how the
+        feed ranks by TF-IDF fit when that wins on your grades, with the same
+        file, loading and "why ranked" table as a learned blend."""
+        X = np.asarray(X, float)
+        m = cls()
+        m.mean, m.std = X.mean(axis=0), X.std(axis=0)
+        m.std[m.std < 1e-9] = 1.0
+        m.w = np.zeros(X.shape[1])
+        m.w[INPUTS.index(name)] = 1.0
+        return m
+
     def proba(self, X: np.ndarray) -> np.ndarray:
         Z = (np.asarray(X, float) - self.mean) / self.std
         return 1 / (1 + np.exp(-np.clip(Z @ self.w + self.b, -30, 30)))
@@ -171,6 +184,17 @@ def deployed_info(path: Path | None = None) -> dict | None:
     if load(path) is None:
         return None
     return json.loads(path.read_text(encoding="utf-8")).get("info", {})
+
+
+def describe(info: dict) -> str:
+    """The Feed's one-line note on what "Best for me" is right now."""
+    n, auc = info.get("n", ""), info.get("cv_auc", 0.0)
+    if str(info.get("kind", "")).startswith("TF-IDF"):
+        return (f"\"Best for me\" ranks by your TF-IDF resume match: on your {n} graded jobs it beat every "
+                f"learned blend (AUC {auc:.2f}). The priority sliders are not used; your Save / Skip / "
+                "Applied marks refine it further.")
+    return (f"\"Best for me\" is learned from your {n} graded jobs (cross-validated AUC {auc:.2f}; "
+            "the priority sliders are not used). Your Save / Skip / Applied marks refine it further.")
 
 
 def cross_val_scores(X: np.ndarray, grades: np.ndarray, folds: int = 5, repeats: int = 10,

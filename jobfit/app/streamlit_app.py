@@ -302,8 +302,8 @@ def page_setup() -> None:
         st.markdown("**How much each thing matters** (0 = ignore, 10 = most important)")
         learned = B.deployed_info()
         if learned is not None:
-            st.caption(f"Right now the ranking is learned from your {learned.get('n', '')} graded jobs, so these "
-                       "sliders are not used. They come back if the learned ranking is removed "
+            st.caption(f"Right now the ranking is chosen from your {learned.get('n', '')} graded jobs, so these "
+                       "sliders are not used. They come back if that ranking is removed "
                        "(delete data/models/ranker/blend.json).")
         pr = cur.get("priorities", {})
         cols = st.columns(len(PRIORITY_KEYS))
@@ -474,9 +474,7 @@ def page_feed(profile) -> None:
                 icon=":material/info:")
     learned = B.deployed_info()
     if learned is not None:
-        st.caption(f"\"Best for me\" is learned from your {learned.get('n', '')} graded jobs "
-                   f"(cross-validated AUC {learned.get('cv_auc', 0):.2f}; the priority sliders are not used). "
-                   "Your Save / Skip / Applied marks refine it further.")
+        st.caption(B.describe(learned))
     if info["learner_share"]:
         st.success(f"Learning from your {info['n_marks']} marks ({info['learner_share']:.0%} of the ranking).",
                    icon=":material/school:")

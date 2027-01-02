@@ -40,8 +40,16 @@ graded 0 for being closed would otherwise count against every fit model.
 --learn fits the "Best for me" score on the open graded jobs (blend.py) and
 reports it with cross-validation: each job is scored by a model trained
 without its grade, so the numbers are not flattered by memorising. Two
-versions are reported, free weights and preferences >= 0; the second one is
-deployed (see blend.py for why), so the table shows what the constraint costs.
+versions are reported, free weights and preferences >= 0 (see blend.py for
+why only the second may be deployed), so the table shows what the
+constraint costs.
+
+What gets deployed is decided by the evidence, between two candidates:
+the constrained blend and the TF-IDF fit alone (the best single input on
+the 2 Jan 2027 grades: Precision@10 1.00, AUC 0.81 against 0.80 / 0.76 for
+the constrained blend). The one with the higher NDCG@10 wins, then the
+higher AUC; on a tie the simpler TF-IDF wins. It is deployed only if it also
+beats the priority sliders.
 """
 from __future__ import annotations
 
@@ -73,6 +81,7 @@ FIELDS = ["job_id", "grade", "title", "company", "source", "labelled_at"]
 GRADES = {"2": "I would apply", "1": "maybe / worth a look", "0": "not for me"}
 K = 10
 LEARNED = "Learned blend, preferences >= 0 (5-fold CV, 10 repeats)"
+TFIDF = "TF-IDF fit alone (no training)"
 
 
 # ------------------------------------------------------------ candidates
@@ -367,10 +376,17 @@ def learn(rows: list[dict], pct: dict, labels: list[dict], open_ids: set[str], h
     y, sw = (g >= 1).astype(float), np.where(g == 2, 2.0, 1.0)
     model = B.Blend(nonneg=B.NONNEG_IDX).fit(X, y, sw)
     unconstrained = B.Blend().fit(X, y, sw)
+    # candidate 2: TF-IDF fit alone (no training, so its numbers are honest as they are)
+    tfidf = metrics(list(X[:, B.INPUTS.index("fit_tfidf")]), list(g))
+    table[TFIDF] = tfidf | {"ci": bootstrap(list(X[:, B.INPUTS.index("fit_tfidf")]), list(g))}
+    ours, chosen = table[LEARNED], LEARNED
+    if (tfidf["ndcg_at_k"], tfidf["auc"]) >= (ours["ndcg_at_k"], ours["auc"]):
+        model, chosen = B.Blend.only(X, "fit_tfidf"), TFIDF
     res = {"n": len(ids), "relevant": int((g >= 1).sum()), "apply": int((g == 2).sum()), "table": table,
            "random": random_baseline(list(g)), "skipped": {}, "k": K, "single_auc": single,
            "weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in model.w))),
-           "free_weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in unconstrained.w)))}
+           "free_weights": dict(zip(B.INPUTS, (round(float(v), 3) for v in unconstrained.w))),
+           "chosen": chosen}
     return res, model
 
 
@@ -452,15 +468,18 @@ def main(argv=None) -> None:
             res, model = learn(rows, pct, labels, open_ids, how)
             text = learn_report(res)
             t = res["table"]
-            ours, sliders = t[LEARNED], t["Best for me (priority sliders)"]
+            ours, sliders = t[res["chosen"]], t["Best for me (priority sliders)"]
             better = ours["auc"] > sliders["auc"] and ours["ndcg_at_k"] >= sliders["ndcg_at_k"]
+            text += (f"\nChosen by the evidence: {res['chosen']} (NDCG@10 {ours['ndcg_at_k']:.2f}, "
+                     f"AUC {ours['auc']:.2f}; against the constrained blend "
+                     f"{t[LEARNED]['ndcg_at_k']:.2f} / {t[LEARNED]['auc']:.2f}).\n")
             if better:
-                B.save(model, {"trained": time.strftime("%Y-%m-%d %H:%M"), "n": res["n"],
+                B.save(model, {"trained": time.strftime("%Y-%m-%d %H:%M"), "n": res["n"], "kind": res["chosen"],
                                "cv_auc": ours["auc"], "cv_ndcg_at_10": ours["ndcg_at_k"]})
-                text += (f"\nDEPLOYED: the feed now ranks with the learned blend ({B.BLEND_FILE}). "
+                text += (f"DEPLOYED: the feed now ranks with it ({B.BLEND_FILE}). "
                          "Delete that file to go back to the priority sliders.\n")
             else:
-                text += "\nNOT deployed: the learned blend did not beat the priority sliders in cross-validation.\n"
+                text += "NOT deployed: it did not beat the priority sliders.\n"
             (REPORT_DIR / "blend.md").write_text(text, encoding="utf-8")
             (REPORT_DIR / "blend.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
             print(text)

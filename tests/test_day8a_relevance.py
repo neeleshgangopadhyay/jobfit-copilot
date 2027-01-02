@@ -265,3 +265,30 @@ def test_deployed_info(tmp_path):
                                           np.r_[np.ones(20), np.zeros(20)])
     B.save(m, {"n": 75, "trained": "2027-01-02 10:00"}, tmp_path / "b.json")
     assert B.deployed_info(tmp_path / "b.json")["n"] == 75
+
+
+# ------------------------------------------- Day 8: deploy by the evidence
+def test_only_tfidf_ranks_exactly_like_tfidf():
+    X = np.random.default_rng(6).random((50, len(B.INPUTS)))
+    m = B.Blend.only(X, "fit_tfidf")
+    assert list(np.argsort(-m.proba(X))) == list(np.argsort(-X[:, 0]))
+    assert set(m.parts(list(X[0]))) == set(B.INPUTS) and m.parts(list(X[0]))["fit_bi"] == 0
+
+
+def test_learn_deploys_tfidf_alone_when_it_ranks_best(project):
+    tmp, ids = project
+    V.save_pool({"job_ids": list(ids.values()), "from_method_top": {}, "random": 0, "candidates": 30})
+    # fixture: TF-IDF puts the even jobs first, and the grades say even jobs are good:
+    # TF-IDF is perfect, so a learned blend can at best tie it, and on a tie the simpler one wins
+    V.save_labels([{"job_id": jid, "grade": "2" if int(k) % 2 == 0 else "0"} for k, jid in ids.items()])
+    V.main(["--learn"])
+    text = (V.REPORT_DIR / "blend.md").read_text(encoding="utf-8")
+    res = json.loads((V.REPORT_DIR / "blend.json").read_text(encoding="utf-8"))
+    assert res["chosen"] == V.TFIDF and f"Chosen by the evidence: {V.TFIDF}" in text
+    # the sliders (bi-encoder) are perfect here too, so nothing is deployed: it must BEAT them
+    assert "NOT deployed" in text and not B.BLEND_FILE.exists()
+
+
+def test_describe_names_what_is_deployed():
+    assert "learned from your 75 graded jobs" in B.describe({"n": 75, "cv_auc": 0.76, "kind": "Learned blend"})
+    assert "TF-IDF resume match" in B.describe({"n": 75, "cv_auc": 0.81, "kind": "TF-IDF fit alone (no training)"})
